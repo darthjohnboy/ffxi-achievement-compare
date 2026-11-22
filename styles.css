@@ -200,6 +200,7 @@ a { color: var(--teal); }
 .card-head > div:first-child { flex: 1 1 150px; min-width: 0; text-align: center; }
 .card-head h3 { font-family: "Cinzel", serif; font-size: 1.18rem; font-weight: 700; margin: 0; overflow-wrap: break-word; }
 .card-head .sub { color: var(--muted); font-size: 0.85rem; }
+.card-head .fork-ver { font-size: 0.8rem; opacity: 0.9; }
 .card-total { text-align: center; flex: 1 1 100%; min-width: 0; }
 .card-total b {
   display: block;

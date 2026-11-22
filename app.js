@@ -287,6 +287,7 @@ function normalizeSync(payload) {
   const titlesCount = c.Titles || { completed: 0, total: 0 };
   return {
     syncedAt: payload.synced_at || null,
+    source: payload.source || null,
     counts: c,
     scalars: payload.scalars || {},
     jobs: normalizeSyncJobs(payload.jobs),
@@ -565,12 +566,27 @@ function shortDateTime(iso) {
   return d.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
+// Fork version a player synced with, for the card header. The sender
+// (1.5.4+) passes source='xichecklist-autosync/1.5.4' through; older
+// exports have no source, which shows as 'fork ?' — that itself means
+// "on an old fork, update needed".
+function forkVersionLabel(s) {
+  if (!s) return '';
+  if (s.source) {
+    const v = String(s.source).split('/').pop();
+    return 'fork v' + v;
+  }
+  return 'fork ?';
+}
+
 function renderCard(row) {
   const p = row.player, s = row.sync, sc = row.scores;
   const badge = s ? badgeFor(s.titles.completed) : { earned: null, next: BADGE_TIERS[0] };
+  const forkVer = forkVersionLabel(s);
   let html = '<article class="card" id="card-' + esc(p.id) + '">'
     + '<header class="card-head"><div><h3>' + esc(p.name) + '</h3>'
     + '<div class="sub">' + esc(p.server || '') + (p.nation ? ' &middot; ' + esc(p.nation) + (p.nationRank != null ? ' Rank ' + p.nationRank : '') : '') + '</div>'
+    + (forkVer ? '<div class="sub fork-ver">' + esc(forkVer) + '</div>' : '')
     + (badge.earned ? '<div class="badge-line card-badge"><span class="badge earned">\u2605 ' + esc(badge.earned.name) + '</span></div>' : '')
     + '</div>'
     + '<div class="card-total"><span class="rank-badge">#' + row.rank + '</span><b>' + fmt(sc.total) + '</b><span>points</span></div></header>'
