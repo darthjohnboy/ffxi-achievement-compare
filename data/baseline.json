@@ -1345,6 +1345,34 @@
    "nation": null,
    "nationRank": null,
    "rema": []
+  },
+  {
+   "crafts": null,
+   "id": "darksyn",
+   "jobs": null,
+   "linkshells": null,
+   "masteryRank": null,
+   "name": "Darksyn",
+   "nation": null,
+   "nationRank": null,
+   "rema": null,
+   "server": "Quetzalcoatl",
+   "sync": null,
+   "title": null
+  },
+  {
+   "crafts": null,
+   "id": "palisia",
+   "jobs": null,
+   "linkshells": null,
+   "masteryRank": null,
+   "name": "Palisia",
+   "nation": null,
+   "nationRank": null,
+   "rema": null,
+   "server": "Quetzalcoatl",
+   "sync": null,
+   "title": null
   }
  ]
 }
