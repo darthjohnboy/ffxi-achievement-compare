@@ -317,6 +317,17 @@ function doPost(e) {
         started: started, uploaded_at: new Date().toISOString(),
         total_dps: duration > 0 ? Math.round(total / duration) : 0
       };
+      if (fight.session && typeof fight.session === 'object') {
+        meta.session = true;
+        meta.kills = Number(fight.session.kills) || 0;
+        meta.ep = Number(fight.session.ep) || 0;
+        meta.ep_per_hour =
+          Math.round(Number(fight.session.ep_per_hour) || 0);
+        meta.kills_per_hour =
+          Math.round(Number(fight.session.kills_per_hour) || 0);
+        meta.downtime_pct =
+          Math.round(Number(fight.session.downtime_pct) || 0);
+      }
       var file = folder.createFile(name,
         JSON.stringify({meta: meta, fight: fight}),
         MimeType.PLAIN_TEXT);

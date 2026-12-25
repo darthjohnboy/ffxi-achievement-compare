@@ -6,28 +6,41 @@
 <title>BattleCoach Charts — Checklist Comparison</title>
 <link rel="stylesheet" href="styles.css">
 <style>
-body{background:#111;color:#ddd}
+body{background:#0a0a0a;color:#ddd;font-family:'Segoe UI',Arial,sans-serif}
 .charts-wrap{max-width:1280px;margin:auto;padding:16px 20px}
-.charts-head{background:#0d2133;padding:14px 20px;border-radius:8px}
+.charts-head{background:#0d2133;padding:14px 20px;border:1px solid #1d3a52}
 .charts-head h1{margin:0;color:#fff;font-size:24px}
 .charts-head .sub{color:#7ee787}
-.drop{border:2px dashed #445;border-radius:8px;padding:22px;text-align:center;margin:16px 0;background:#161616}
+.drop{border:1px solid #333;border-radius:4px;padding:18px;margin:16px 0;background:#141414}
 .drop.over{border-color:#7ec8f7}
-.drop button,.tabs button{background:#223;color:#ddd;border:1px solid #445;border-radius:6px;padding:8px 14px;cursor:pointer;font-size:15px}
-.tabs{margin:10px 0}
-.tabs button{background:none;border:0;color:#aaa}
+.drop button{background:#1c1c1c;color:#ddd;border:1px solid #444;border-radius:4px;padding:7px 13px;cursor:pointer;font-size:14px}
+.drop button:hover{border-color:#7ec8f7;color:#fff}
+.tabs{margin:0;background:#101418;border:1px solid #2a2a2a;border-bottom:0;padding:4px 8px 0}
+.tabs button{background:none;border:0;color:#9a9a9a;padding:8px 14px;cursor:pointer;font-size:15px}
+.tabs button:hover{color:#ddd}
 .tabs button.on{color:#fff;border-bottom:2px solid #7ec8f7}
-.legend{font-size:13px;margin:6px 0}
-.legend span{cursor:pointer;margin-right:14px}
-canvas{width:100%;height:340px;background:#161616;border:1px solid #2a2a2a}
-table{width:100%;border-collapse:collapse;margin-top:14px;font-size:14px}
-th{color:#999;text-align:left;padding:6px 8px;border-bottom:1px solid #333}
-td{padding:5px 8px;border-bottom:1px solid #222}
-.parse{color:#e87fb1;text-align:center}
+#cattabs{border-bottom:1px solid #2a2a2a;margin-bottom:10px}
+#cattabs button{font-size:13px;padding:6px 10px}
+#graphwrap{position:relative;background:#161616;border:1px solid #2a2a2a;padding:8px 10px 4px}
+.legend{font-size:12px;margin:2px 0 6px;text-align:center}
+.legend span{cursor:pointer;margin:0 9px;color:#8a8a8a;white-space:nowrap}
+.legend span:hover{color:#fff}
+.legend .dash{display:inline-block;width:14px;height:2px;vertical-align:middle;margin-right:5px;background:#555}
+canvas{width:100%;height:340px;background:#161616;display:block;cursor:crosshair}
+#tooltip{position:absolute;display:none;pointer-events:none;background:rgba(20,20,20,.94);
+ border:1px solid #555;padding:7px 10px;font-size:13px;z-index:5;min-width:130px}
+#tooltip .tt-time{color:#e8d44d;margin-bottom:3px}
+#tooltip .tt-row{display:flex;justify-content:space-between;gap:16px}
+table{width:100%;border-collapse:collapse;margin-top:0;font-size:14px;background:#101010}
+th{color:#ccc;text-align:center;padding:7px 8px;background:#1b1b1b;
+ border:1px solid #2c2c2c;font-weight:600}
+td{padding:5px 8px;border:1px solid #242424}
+.parse{text-align:center}
 .amt{width:46%}.pct{display:inline-block;width:64px}
-.barwrap{display:inline-block;width:55%;height:16px;background:#222;vertical-align:middle;margin-right:8px}
-.bar{display:block;height:16px}.dps{color:#b7e07a}
-tr.total td{font-weight:bold;border-top:2px solid #444}
+.barwrap{display:inline-block;width:56%;height:17px;background:#1e1e1e;vertical-align:middle;margin-right:8px}
+.bar{display:block;height:17px}.dps{color:#b7e07a;text-align:right}
+.num{text-align:right}
+tr.total td{font-weight:bold;background:#181818}
 .note{color:#999}.err{color:#ff8a8a}
 textarea{width:100%;height:70px;background:#161616;color:#ddd;border:1px solid #333}
 a{color:#7ec8f7}
@@ -84,6 +97,7 @@ Pick one to view, or Compare against the fight currently shown.</p>
 <div id="graphwrap">
 <div class="legend" id="legend"></div>
 <canvas id="cv" width="1240" height="340"></canvas>
+<div id="tooltip"></div>
 </div>
 <div id="tabbody"></div>
 <div style="margin-top:18px;border-top:1px solid #333;padding-top:12px">
@@ -110,16 +124,21 @@ function rows(metric){
   r.active=Math.min(100,r.active_secs*100/dur); r.dps=r.amount/dur;});
  return {rows:rs,total:total,dur:dur};
 }
+function fmtN(v){return Math.round(v).toLocaleString('en-US');}
+function fmtAmt(v){if(v>=1e6)return (v/1e6).toFixed(2)+'m';
+ if(v>=1e3)return (v/1e3).toFixed(1)+'k';return ''+Math.round(v);}
+function parseColor(p){return p>=95?'#e87fb1':p>=75?'#ff8000':
+ p>=50?'#a335ee':p>=25?'#0070dd':'#1eff00';}
 function tableHtml(metric,unit){
  var d=rows(metric), max=d.rows.length?d.rows[0].amount:1;
  var h='<table><thead><tr><th>Parse %</th><th>Name</th><th class="amt">Amount</th><th>Active</th><th>'+unit+'</th><th>Deaths</th></tr></thead><tbody>';
  d.rows.forEach(function(r){
-  h+='<tr><td class="parse">'+Math.round(r.pct)+'</td><td style="color:'+r.color+'">'+esc(r.name)+
+  h+='<tr><td class="parse" style="color:'+parseColor(r.pct)+'">'+Math.round(r.pct)+'</td><td style="color:'+r.color+'">'+esc(r.name)+
   '</td><td class="amt"><span class="pct">'+r.pct.toFixed(2)+'%</span><span class="barwrap"><span class="bar" style="width:'+
-  (max?r.amount*100/max:0)+'%;background:'+r.color+'"></span></span>'+Math.round(r.amount)+
-  '</td><td>'+r.active.toFixed(2)+'%</td><td class="dps">'+Math.round(r.dps)+'</td><td>'+r.deaths+'</td></tr>';});
- h+='<tr class="total"><td></td><td>Total</td><td class="amt">'+Math.round(d.total)+
-  '</td><td>'+d.dur+'s</td><td class="dps">'+Math.round(d.total/d.dur)+'</td><td></td></tr></tbody></table>';
+  (max?r.amount*100/max:0)+'%;background:'+r.color+'"></span></span>'+fmtAmt(r.amount)+
+  '</td><td class="num">'+r.active.toFixed(2)+'%</td><td class="dps">'+fmtN(r.dps)+'</td><td class="num">'+r.deaths+'</td></tr>';});
+ h+='<tr class="total"><td class="parse" style="color:#e8d44d">100</td><td>Total</td><td class="amt"><span class="pct">100%</span>'+fmtAmt(d.total)+
+  '</td><td class="num">'+d.dur+'s</td><td class="dps">'+fmtN(d.total/d.dur)+'</td><td></td></tr></tbody></table>';
  return h;
 }
 function deathsHtml(){
@@ -145,17 +164,22 @@ function rolling(d){var o=[],s=0;for(var i=0;i<d.length;i++){s+=d[i]||0;if(i>=10
 function fmtT(s){return Math.floor(s/60)+':'+('0'+(s%60)).slice(-2);}
 function draw(){
  var d=rows(cur), dur=d.dur, cv=document.getElementById('cv'), ctx=cv.getContext('2d');
- var W=cv.width,H=cv.height,L=64,R=16,T=14,B=30;
+ var W=cv.width,H=cv.height,L=34,R=52,T=14,B=30;
  var tot=[]; for(var s=0;s<dur;s++){var v=0;d.rows.forEach(function(r){v+=r.buckets[s]||0;});tot.push(v);}
  var lines=[{name:'Total',color:'#7ec8f7',d:rolling(tot)}].concat(
   d.rows.map(function(r){return{name:r.name,color:r.color,d:rolling(r.buckets)};}));
  ctx.clearRect(0,0,W,H);
  var max=1; if(CMP)rolling(CMP.total_b||[]).forEach(function(v){if(v>max)max=v;}); lines.forEach(function(l){if(shown[cur+':'+l.name]===false)return;
   l.d.forEach(function(v){if(v>max)max=v;});});
- ctx.strokeStyle='#333';ctx.fillStyle='#888';ctx.font='12px Segoe UI';
+ ctx.fillStyle='#161616';ctx.fillRect(0,0,W,H);
+ ctx.strokeStyle='#2c2c2c';ctx.fillStyle='#999';ctx.font='12px Segoe UI';
  for(var g=0;g<=4;g++){var y=T+(H-T-B)*g/4,v=max*(1-g/4);
   ctx.beginPath();ctx.moveTo(L,y);ctx.lineTo(W-R,y);ctx.stroke();
-  ctx.fillText(v>=1000?Math.round(v/100)/10+'k':Math.round(v),8,y+4);}
+  ctx.fillText(v>=1000?Math.round(v/100)/10+'k':Math.round(v),W-R+8,y+4);}
+ ctx.save();ctx.translate(13,H/2);ctx.rotate(-Math.PI/2);
+ ctx.fillStyle='#ccc';ctx.textAlign='center';
+ ctx.fillText(cur=='healed'?'HPS':cur=='taken'?'Taken/s':'DPS',0,0);
+ ctx.restore();ctx.textAlign='left';
  var step=dur>240?60:(dur>90?30:10);
  for(var t=0;t<=dur;t+=step){ctx.fillText(fmtT(t),L+(W-L-R)*t/dur-12,H-8);}
  (F.phases||[]).forEach(function(ph){var x=L+(W-L-R)*ph.at/dur;
@@ -176,14 +200,54 @@ function draw(){
  var lg=document.getElementById('legend');lg.innerHTML='';
  lines.forEach(function(l){var el=document.createElement('span');
   var on=shown[cur+':'+l.name]!==false;
-  el.style.color=on?l.color:'#666';el.textContent='- '+l.name;
+  el.style.color=on?'#ddd':'#666';
+  el.innerHTML='<span class="dash" style="background:'+(on?l.color:'#444')+'"></span>'+esc(l.name);
   el.onclick=function(){shown[cur+':'+l.name]=!on;draw();};
   lg.appendChild(el);});
+ window._chart={lines:lines,max:max,dur:dur,L:L,R:R,T:T,B:B,W:W,H:H};
 }
+(function(){
+ var cv=document.getElementById('cv'),tt=document.getElementById('tooltip');
+ cv.addEventListener('mousemove',function(e){
+  var c=window._chart;if(!c||!F)return;
+  var rect=cv.getBoundingClientRect();
+  var x=(e.clientX-rect.left)*c.W/rect.width;
+  var sec=Math.round((x-c.L)/(c.W-c.L-c.R)*Math.max(1,c.dur-1));
+  if(sec<0||sec>=c.dur){tt.style.display='none';draw();return;}
+  draw();
+  var ctx=cv.getContext('2d');
+  var px=c.L+(c.W-c.L-c.R)*sec/Math.max(1,c.dur-1);
+  ctx.strokeStyle='#aaa';ctx.lineWidth=1;ctx.beginPath();
+  ctx.moveTo(px,c.T);ctx.lineTo(px,c.H-c.B);ctx.stroke();
+  var rows=[];
+  c.lines.forEach(function(l){
+   if(shown[cur+':'+l.name]===false)return;
+   var v=l.d[sec]||0;
+   var py=c.T+(c.H-c.T-c.B)*(1-v/c.max);
+   ctx.fillStyle=l.color;ctx.beginPath();
+   ctx.arc(px,py,l.name=='Total'?4:3,0,7);ctx.fill();
+   rows.push({name:l.name,color:l.color,v:v});});
+  rows.sort(function(a,b){return b.v-a.v;});
+  tt.innerHTML='<div class="tt-time">'+fmtT(sec)+'</div>'+rows.map(function(r){
+   return '<div class="tt-row"><span style="color:'+r.color+'">'+
+    esc(r.name)+':</span><b>'+fmtN(r.v)+'</b></div>';}).join('');
+  tt.style.display='block';
+  var wrap=document.getElementById('graphwrap').getBoundingClientRect();
+  var tx=e.clientX-wrap.left+16,ty=e.clientY-wrap.top-10;
+  if(tx+190>wrap.width)tx-=210;
+  tt.style.left=tx+'px';tt.style.top=ty+'px';
+ });
+ cv.addEventListener('mouseleave',function(){
+  tt.style.display='none';if(F)draw();});
+})();
 function render(){
  document.getElementById('report').style.display='';
  document.getElementById('title').textContent=F.target||'Fight';
- document.getElementById('subtitle').textContent=((F.category||'Other')+' · '+(F.zone?F.zone+' · ':'')+'Entire Fight '+fmtT(F.duration||0)+' · BattleCoach party parse');
+ var sub=(F.category||'Other')+' · '+(F.zone?F.zone+' · ':'');
+ if(F.session){var st=F.session;
+  sub+='Session '+fmtT(F.duration||0)+' · kills '+(st.kills||0)+' ('+Math.round(st.kills_per_hour||0)+'/hr) · EP '+(st.ep||0)+' ('+Math.round(st.ep_per_hour||0)+'/hr) · downtime '+(st.downtime_secs||0)+'s ('+Math.round(st.downtime_pct||0)+'%, longest '+(st.longest_gap_secs||0)+'s)';
+ }else sub+='Entire Fight '+fmtT(F.duration||0);
+ document.getElementById('subtitle').textContent=sub+' · BattleCoach party parse';
  var units={dealt:'DPS',taken:'Taken/s',healed:'HPS'};
  document.getElementById('graphwrap').style.display=(cur=='deaths'||cur=='buffs'||cur=='timeline')?'none':'';
  document.getElementById('tabbody').innerHTML=
@@ -339,7 +403,7 @@ function renderFightList(){
  var showTrash=document.getElementById('showtrash').checked;
  var rows=metas.map(function(m,i){return{m:m,i:i};}).filter(function(r){
   if(curCat!='All'&&metaCat(r.m)!=curCat)return false;
-  if(curCat=='All'&&!showTrash&&(metaCat(r.m)=='Other'||metaCat(r.m)=='Exemplar'))return false;
+  if(curCat=='All'&&!showTrash&&!r.m.session&&(metaCat(r.m)=='Other'||metaCat(r.m)=='Exemplar'))return false;
   if(player&&r.m.player!=player)return false;
   if(q&&((r.m.target||'')+' '+(r.m.zone||'')+' '+(r.m.player||'')+' '+metaCat(r.m)).toLowerCase().indexOf(q)<0)return false;
   return true;});
@@ -355,12 +419,12 @@ function renderFightList(){
   '<p class="note">No fights match. Pick another category or show Other/Exemplar.</p>';return;}
  function rowHtml(r){var m=r.m;
   return '<tr><td>'+esc(fightWhen(m))+'</td><td>'+esc(metaCat(m))+
-   '</td><td>'+esc(m.target||'Fight')+(m.zone?'<br><span class="note">'+esc(m.zone)+'</span>':'')+
+   '</td><td>'+esc(m.target||'Fight')+(m.session?' <span class="dps">[SESSION]</span><br><span class="note">kills '+(m.kills||0)+' ('+(m.kills_per_hour||0)+'/hr) · EP '+(m.ep||0)+' ('+(m.ep_per_hour||0)+'/hr) · downtime '+(m.downtime_pct||0)+'%</span>':'')+(m.zone?'<br><span class="note">'+esc(m.zone)+'</span>':'')+
    '</td><td>'+fmtT(m.duration||0)+'</td><td class="dps">'+(m.total_dps||'')+
    '</td><td>'+esc(m.player||'')+'</td><td><button data-view="'+r.i+
    '">View</button> <button data-cmp="'+r.i+'">Compare</button></td></tr>';}
  var head='<table><thead><tr><th>When</th><th>Category</th><th>Target</th>'+
-  '<th>Kill</th><th>Total DPS</th><th>Uploaded by</th><th></th></tr></thead><tbody>';
+  '<th>Kill/Session</th><th>Total DPS</th><th>Uploaded by</th><th></th></tr></thead><tbody>';
  if(group=='none'){
   document.getElementById('fightlist').innerHTML=head+rows.map(rowHtml).join('')+'</tbody></table>';
   return;}
