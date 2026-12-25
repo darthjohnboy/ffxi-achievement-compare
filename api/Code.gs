@@ -250,6 +250,16 @@ function fightFolder(create) {
   return create ? DriveApp.createFolder(FIGHT_FOLDER) : null;
 }
 
+// One-time setup: run this manually from the Apps Script editor
+// (select setupBattleCoachDrive, click Run) to trigger the Drive
+// authorization prompt and create the "BattleCoach Fights" folder,
+// so fight uploads don't fail on first POST. Safe to re-run.
+function setupBattleCoachDrive() {
+  var folder = fightFolder(true);
+  Logger.log('BattleCoach Drive folder ready: ' + folder.getName() +
+    ' (' + folder.getId() + ')');
+}
+
 function jsonOut(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
