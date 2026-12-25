@@ -149,16 +149,23 @@ function deathsHtml(){
 }
 function buffsHtml(){
  var dur=Math.max(1,F.sample_secs||F.duration||1);
- var bs=Object.keys(F.buffs||{}).map(function(k){return{name:k,secs:F.buffs[k]};})
-  .sort(function(a,b){return b.secs-a.secs;});
- var h='<p class="note">Your buff uptime (party/trust buffs are not visible to the addon).</p>'+
-  '<table><thead><tr><th>Buff</th><th class="amt">Uptime</th></tr></thead><tbody>';
- if(!bs.length)h+='<tr><td colspan="2">No buff data.</td></tr>';
- bs.forEach(function(b){var p=Math.min(100,b.secs*100/dur);
-  h+='<tr><td>'+esc(b.name)+'</td><td class="amt"><span class="pct">'+p.toFixed(1)+
-  '%</span><span class="barwrap"><span class="bar" style="width:'+p+'%;background:#7cb342"></span></span>'+
-  Math.round(b.secs)+'s</td></tr>';});
- return h+'</tbody></table>';
+ var groups=F.party_buffs||{};
+ if(!Object.keys(groups).length&&F.buffs&&Object.keys(F.buffs).length)
+  groups={'You':F.buffs};
+ var h='<p class="note">Buff uptime by player (trust buffs may not be reported).</p>';
+ var names=Object.keys(groups).sort();
+ if(!names.length)return h+'<p>No buff data.</p>';
+ names.forEach(function(who){
+  var bs=Object.keys(groups[who]||{}).map(function(k){return{name:k,secs:groups[who][k]};})
+   .sort(function(a,b){return b.secs-a.secs;});
+  if(!bs.length)return;
+  h+='<h3>'+esc(who)+'</h3><table><thead><tr><th>Buff</th><th class="amt">Uptime</th></tr></thead><tbody>';
+  bs.forEach(function(b){var p=Math.min(100,b.secs*100/dur);
+   h+='<tr><td>'+esc(b.name)+'</td><td class="amt"><span class="pct">'+p.toFixed(1)+
+   '%</span><span class="barwrap"><span class="bar" style="width:'+p+'%;background:#7cb342"></span></span>'+
+   Math.round(b.secs)+'s</td></tr>';});
+  h+='</tbody></table>';});
+ return h;
 }
 function rolling(d){var o=[],s=0;for(var i=0;i<d.length;i++){s+=d[i]||0;if(i>=10)s-=d[i-10]||0;o.push(s/Math.min(10,i+1));}return o;}
 function fmtT(s){return Math.floor(s/60)+':'+('0'+(s%60)).slice(-2);}
