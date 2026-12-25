@@ -370,7 +370,7 @@ function jsonp(params){
 function fightWhen(m){
  var d=m.started?new Date(m.started*1000):
   (m.uploaded_at?new Date(m.uploaded_at):null);
- return d?d.toLocaleString():'';
+ return d?d.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'})+' '+d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}):'';
 }
 
 var CATEGORIES=['All','Ambuscade','Dynamis Divergence','Geas Fete','High Tier BF','Limbus','Master Trials','Odyssey','Omen','Sortie','Exemplar','Other'];
@@ -418,13 +418,16 @@ function renderFightList(){
  if(!rows.length){document.getElementById('fightlist').innerHTML=
   '<p class="note">No fights match. Pick another category or show Other/Exemplar.</p>';return;}
  function rowHtml(r){var m=r.m;
-  return '<tr><td>'+esc(fightWhen(m))+'</td><td>'+esc(metaCat(m))+
-   '</td><td>'+esc(m.target||'Fight')+(m.session?' <span class="dps">[SESSION]</span><br><span class="note">kills '+(m.kills||0)+' ('+(m.kills_per_hour||0)+'/hr) · EP '+(m.ep||0)+' ('+(m.ep_per_hour||0)+'/hr) · downtime '+(m.downtime_pct||0)+'%</span>':'')+(m.zone?'<br><span class="note">'+esc(m.zone)+'</span>':'')+
+  var tgt=m.target||'Fight';
+  if(m.session&&/^Exemplar session/.test(tgt))
+   tgt='Exemplar'+(m.zone?' \u2014 '+m.zone:'')+tgt.replace(/^Exemplar session/,'').replace(/^ \((.*) x(\d+)\)$/,' \u2014 $1 x$2');
+  return '<tr><td><strong>'+esc(m.player||'Unknown')+'</strong><br><span class="note">'+esc(fightWhen(m))+'</span></td><td>'+esc(metaCat(m))+
+   '</td><td><strong>'+esc(tgt)+'</strong>'+(m.session?' <span class="dps">[SESSION]</span><br><span class="dps">kills '+(m.kills||0)+' \u00b7 '+(m.kills_per_hour||0)+' kills/hr</span> \u00b7 EP '+(m.ep||0)+' ('+(m.ep_per_hour||0)+'/hr) \u00b7 downtime '+(m.downtime_pct||0)+'%':'')+((m.zone&&!m.session)?'<br><span class="note">'+esc(m.zone)+'</span>':'')+
    '</td><td>'+fmtT(m.duration||0)+'</td><td class="dps">'+(m.total_dps||'')+
-   '</td><td>'+esc(m.player||'')+'</td><td><button data-view="'+r.i+
+   '</td><td><button data-view="'+r.i+
    '">View</button> <button data-cmp="'+r.i+'">Compare</button></td></tr>';}
- var head='<table><thead><tr><th>When</th><th>Category</th><th>Target</th>'+
-  '<th>Kill/Session</th><th>Total DPS</th><th>Uploaded by</th><th></th></tr></thead><tbody>';
+ var head='<table><thead><tr><th>Character / When</th><th>Category</th><th>Target</th>'+
+  '<th>Kill/Session</th><th>Total DPS</th><th></th></tr></thead><tbody>';
  if(group=='none'){
   document.getElementById('fightlist').innerHTML=head+rows.map(rowHtml).join('')+'</tbody></table>';
   return;}
