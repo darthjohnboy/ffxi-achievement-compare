@@ -56,7 +56,7 @@ Pick one to view, or Compare against the fight currently shown.</p>
 <select id="fightgroup" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px">
 <option value="none">No grouping</option><option value="target">Group by target</option>
 <option value="date">Group by date</option><option value="category">Group by category</option></select>
-<label class="note"><input type="checkbox" id="showtrash"> Show Other/EP</label></p>
+<label class="note"><input type="checkbox" id="showtrash"> Show Other</label></p>
 <div id="fightlist"></div>
 </div>
 
@@ -183,7 +183,7 @@ function draw(){
 function render(){
  document.getElementById('report').style.display='';
  document.getElementById('title').textContent=F.target||'Fight';
- document.getElementById('subtitle').textContent=((F.category||'Other/EP')+' · '+(F.zone?F.zone+' · ':'')+'Entire Fight '+fmtT(F.duration||0)+' · BattleCoach party parse');
+ document.getElementById('subtitle').textContent=((F.category||'Other')+' · '+(F.zone?F.zone+' · ':'')+'Entire Fight '+fmtT(F.duration||0)+' · BattleCoach party parse');
  var units={dealt:'DPS',taken:'Taken/s',healed:'HPS'};
  document.getElementById('graphwrap').style.display=(cur=='deaths'||cur=='buffs'||cur=='timeline')?'none':'';
  document.getElementById('tabbody').innerHTML=
@@ -309,9 +309,11 @@ function fightWhen(m){
  return d?d.toLocaleString():'';
 }
 
-var CATEGORIES=['All','Sortie','Dynamis Divergence','Omen','Aeonics','Limbus','Odyssey','HTMB','Ambuscade','Domain','Other/EP'];
+var CATEGORIES=['All','Ambuscade','Dynamis Divergence','Geas Fete','High Tier BF','Limbus','Master Trials','Odyssey','Omen','Sortie','Other'];
 var curCat='All';
-function metaCat(m){return m.category||'Other/EP';}
+function metaCat(m){var c=m.category||'Other';
+ var legacy={'Aeonics':'Geas Fete','HTMB':'High Tier BF','Domain':'Other','Other/EP':'Other'};
+ return legacy[c]||c;}
 function buildCatTabs(){
  var counts={};(window._fightMetas||[]).forEach(function(m){
   counts[metaCat(m)]=(counts[metaCat(m)]||0)+1;});
@@ -337,7 +339,7 @@ function renderFightList(){
  var showTrash=document.getElementById('showtrash').checked;
  var rows=metas.map(function(m,i){return{m:m,i:i};}).filter(function(r){
   if(curCat!='All'&&metaCat(r.m)!=curCat)return false;
-  if(curCat=='All'&&!showTrash&&metaCat(r.m)=='Other/EP')return false;
+  if(curCat=='All'&&!showTrash&&metaCat(r.m)=='Other')return false;
   if(player&&r.m.player!=player)return false;
   if(q&&((r.m.target||'')+' '+(r.m.zone||'')+' '+(r.m.player||'')+' '+metaCat(r.m)).toLowerCase().indexOf(q)<0)return false;
   return true;});
@@ -348,9 +350,9 @@ function renderFightList(){
   return String(b.m.uploaded_at||'').localeCompare(String(a.m.uploaded_at||''));});
  document.getElementById('fightstatus').textContent=
   rows.length+' of '+metas.length+' uploaded fight(s) shown'+
-  (curCat=='All'&&!showTrash?' (Other/EP hidden)':'')+'.';
+  (curCat=='All'&&!showTrash?' (Other hidden)':'')+'.';
  if(!rows.length){document.getElementById('fightlist').innerHTML=
-  '<p class="note">No fights match. Pick another category or show Other/EP.</p>';return;}
+  '<p class="note">No fights match. Pick another category or show Other.</p>';return;}
  function rowHtml(r){var m=r.m;
   return '<tr><td>'+esc(fightWhen(m))+'</td><td>'+esc(metaCat(m))+
    '</td><td>'+esc(m.target||'Fight')+(m.zone?'<br><span class="note">'+esc(m.zone)+'</span>':'')+
