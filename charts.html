@@ -60,19 +60,25 @@ a{color:#7ec8f7}
 <button data-t="healed">Healing</button>
 <button data-t="deaths">Deaths</button>
 <button data-t="buffs">Buffs</button>
+<button data-t="timeline">Timeline</button>
 </nav>
 <div id="graphwrap">
 <div class="legend" id="legend"></div>
 <canvas id="cv" width="1240" height="340"></canvas>
 </div>
 <div id="tabbody"></div>
+<div style="margin-top:18px;border-top:1px solid #333;padding-top:12px">
+<h3>Compare another fight</h3>
+<p class="note">Second fight.json (e.g. last Aminon kill): white dashed total overlay + kill-speed/per-player DPS deltas.</p>
+<input type="file" id="cmpfile" accept=".json,application/json">
+<div id="cmpout"></div></div>
 </div>
 <footer class="note"><p>Battlecoach: for all your Mrsnafu needs · Graph = 10s rolling DPS. Click legend names to toggle lines.</p></footer>
 </div>
 
 <script>
 var COLORS=['#e87fb1','#c2185b','#3f6fd8','#7cb342','#ab47bc','#90caf9','#26a69a','#fdd835','#ff7043','#8d6e63','#5c6bc0','#ec407a','#66bb6a','#ffa726','#29b6f6','#d4e157','#bdbdbd','#f06292'];
-var F=null, cur='dealt', shown={};
+var F=null, cur='dealt', shown={}, CMP=null;
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
 function rows(metric){
  var dur=Math.max(1,F.duration||1), total=0, rs=(F.party||[]).map(function(p){
@@ -125,7 +131,7 @@ function draw(){
  var lines=[{name:'Total',color:'#7ec8f7',d:rolling(tot)}].concat(
   d.rows.map(function(r){return{name:r.name,color:r.color,d:rolling(r.buckets)};}));
  ctx.clearRect(0,0,W,H);
- var max=1; lines.forEach(function(l){if(shown[cur+':'+l.name]===false)return;
+ var max=1; if(CMP)rolling(CMP.total_b||[]).forEach(function(v){if(v>max)max=v;}); lines.forEach(function(l){if(shown[cur+':'+l.name]===false)return;
   l.d.forEach(function(v){if(v>max)max=v;});});
  ctx.strokeStyle='#333';ctx.fillStyle='#888';ctx.font='12px Segoe UI';
  for(var g=0;g<=4;g++){var y=T+(H-T-B)*g/4,v=max*(1-g/4);
@@ -133,6 +139,15 @@ function draw(){
   ctx.fillText(v>=1000?Math.round(v/100)/10+'k':Math.round(v),8,y+4);}
  var step=dur>240?60:(dur>90?30:10);
  for(var t=0;t<=dur;t+=step){ctx.fillText(fmtT(t),L+(W-L-R)*t/dur-12,H-8);}
+ (F.phases||[]).forEach(function(ph){var x=L+(W-L-R)*ph.at/dur;
+  ctx.strokeStyle='#fdd835';ctx.setLineDash([4,4]);ctx.beginPath();
+  ctx.moveTo(x,T);ctx.lineTo(x,H-B);ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle='#fdd835';ctx.fillText(ph.name,x+3,T+12);ctx.fillStyle='#888';});
+ if(CMP&&cur=='dealt'){var cd=rolling(CMP.total_b||[]);
+  ctx.strokeStyle='#fff';ctx.setLineDash([6,4]);ctx.lineWidth=1.6;ctx.beginPath();
+  cd.forEach(function(v,i){var x=L+(W-L-R)*i/Math.max(1,dur-1),
+   y=T+(H-T-B)*(1-v/max);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+  ctx.stroke();ctx.setLineDash([]);}
  lines.forEach(function(l){
   if(shown[cur+':'+l.name]===false)return;
   ctx.strokeStyle=l.color;ctx.lineWidth=l.name=='Total'?2.2:1.4;ctx.beginPath();
@@ -151,14 +166,39 @@ function render(){
  document.getElementById('title').textContent=F.target||'Fight';
  document.getElementById('subtitle').textContent='Entire Fight '+fmtT(F.duration||0)+' · BattleCoach party parse';
  var units={dealt:'DPS',taken:'Taken/s',healed:'HPS'};
- document.getElementById('graphwrap').style.display=(cur=='deaths'||cur=='buffs')?'none':'';
+ document.getElementById('graphwrap').style.display=(cur=='deaths'||cur=='buffs'||cur=='timeline')?'none':'';
  document.getElementById('tabbody').innerHTML=
-  cur=='deaths'?deathsHtml():cur=='buffs'?buffsHtml():tableHtml(cur,units[cur]);
+  cur=='deaths'?deathsHtml():cur=='buffs'?buffsHtml():cur=='timeline'?timelineHtml():tableHtml(cur,units[cur]);
  if(units[cur])draw();
+}
+function idleGaps(p){var gaps=[],start=null;
+ for(var s=0;s<F.duration;s++){var v=(p.dealt_b||[])[s]||0;
+  if(v<=0&&start===null)start=s;
+  if((v>0||s==F.duration-1)&&start!==null){var end=v>0?s:s+1;
+   if(end-start>=5)gaps.push(fmtT(start)+'-'+fmtT(end)+' ('+(end-start)+'s)');
+   start=null;}}
+ return gaps;}
+function timelineHtml(){
+ var h='<h3>Phases</h3>';
+ if(!(F.phases||[]).length)h+='<p class="note">No phase markers. In game: //coach phase Aminon 75% at each phase change.</p>';
+ else{h+='<table><tr><th>At</th><th>Phase</th><th>Phase DPS (to next)</th></tr>';
+  F.phases.forEach(function(ph,i){
+   var end=i+1<F.phases.length?F.phases[i+1].at:F.duration,tot=0;
+   (F.party||[]).forEach(function(p){for(var s=ph.at;s<end;s++)tot+=(p.dealt_b||[])[s]||0;});
+   h+='<tr><td>'+fmtT(ph.at)+'</td><td>'+esc(ph.name)+'</td><td>'+Math.round(tot/Math.max(1,end-ph.at))+'</td></tr>';});
+  h+='</table>';}
+ h+='<h3>Idle gaps per player (5s+ no damage)</h3><table><tr><th>Name</th><th>Gaps</th></tr>';
+ (F.party||[]).forEach(function(p){var g=idleGaps(p);
+  h+='<tr><td>'+esc(p.name)+'</td><td>'+(g.length?g.join(', '):'none')+'</td></tr>';});
+ h+='</table><h3>WS / dispels / spikes / deaths</h3><table><tr><th>At</th><th>Kind</th><th>Who</th><th>Detail</th><th>Amount</th></tr>';
+ (F.events||[]).forEach(function(ev){
+  h+='<tr><td>'+fmtT(ev.at)+'</td><td>'+esc(ev.kind)+'</td><td>'+esc(ev.who)+'</td><td>'+esc(ev.detail)+'</td><td>'+(ev.amt||'')+'</td></tr>';});
+ if(!(F.events||[]).length)h+='<tr><td colspan="5">No timeline events recorded.</td></tr>';
+ return h+'</table>';
 }
 function load(obj){
  if(!obj||!Array.isArray(obj.party))throw new Error('Not a BattleCoach fight.json (no party array).');
- F=obj;shown={};document.getElementById('err').textContent='';render();
+ F=obj;shown={};CMP=null;document.getElementById('cmpout').innerHTML='';document.getElementById('err').textContent='';render();
 }
 function loadText(t){try{load(JSON.parse(t));}catch(e){document.getElementById('err').textContent=e.message;}}
 document.getElementById('tabs').addEventListener('click',function(e){
@@ -193,7 +233,32 @@ document.getElementById('sample').onclick=function(){
   party.push(p);});
  load({version:1,target:'Locus Dire Bat (sample)',duration:248,sample_secs:248,
   party:party,deaths:[{at:'2:31',name:'Sidd',cause:'killed by Locus Dire Bat'}],
-  buffs:{Haste:240,March:210,'Chaos Roll':180,Protect:248,Shell:248}});
+  buffs:{Haste:240,March:210,'Chaos Roll':180,Protect:248,Shell:248},
+  phases:[{at:0,name:'Aminon 100%'},{at:62,name:'75%'},{at:124,name:'50%'},{at:186,name:'25%'}],
+  events:[{at:31,kind:'ws',who:'Darthjohnboy',detail:'Stardiver',amt:12400},
+   {at:64,kind:'dispel',who:'Sylvie',detail:'Dispel',amt:0},
+   {at:97,kind:'spike',who:'Sidd',detail:'TP move from Locus Dire Bat',amt:2100},
+   {at:151,kind:'death',who:'Sidd',detail:'killed by Locus Dire Bat',amt:0}]});
+};
+document.getElementById('cmpfile').onchange=function(){
+ var file=this.files[0];if(!file||!F)return;
+ file.text().then(function(t){try{var o=JSON.parse(t);
+  var tb=[];for(var s=0;s<o.duration;s++){var v=0;
+   (o.party||[]).forEach(function(p){v+=(p.dealt_b||[])[s]||0;});tb.push(v);}
+  CMP={data:o,total_b:tb};
+  var curTot=0;(F.party||[]).forEach(function(p){curTot+=p.dealt||0;});
+  var cmpTot=0;(o.party||[]).forEach(function(p){cmpTot+=p.dealt||0;});
+  var h='<p>Kill speed: this '+fmtT(F.duration)+' ('+Math.round(curTot/F.duration)+
+   ' DPS) vs compare '+fmtT(o.duration)+' ('+Math.round(cmpTot/o.duration)+' DPS), delta '+
+   (F.duration-o.duration)+'s. White dashed = compare total.</p>';
+  h+='<table><tr><th>Name</th><th>This DPS</th><th>Compare DPS</th><th>Delta</th></tr>';
+  var byName={};(o.party||[]).forEach(function(p){byName[p.name]=p;});
+  (F.party||[]).forEach(function(p){var c=byName[p.name];
+   var a=p.dealt/F.duration,b=c?c.dealt/o.duration:0;
+   h+='<tr><td>'+esc(p.name)+'</td><td>'+Math.round(a)+'</td><td>'+(c?Math.round(b):'-')+
+    '</td><td>'+(c?Math.round(a-b):'-')+'</td></tr>';});
+  document.getElementById('cmpout').innerHTML=h+'</table>';draw();
+ }catch(e){document.getElementById('cmpout').innerHTML='<p class="err">'+esc(e.message)+'</p>';}});
 };
 </script>
 </body>
