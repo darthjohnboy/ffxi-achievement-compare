@@ -92,6 +92,7 @@ Pick one to view, or Compare against the fight currently shown. Delete is key-ga
 <button data-t="healed">Healing</button>
 <button data-t="deaths">Deaths</button>
 <button data-t="buffs">Buffs</button>
+<button data-t="ws">WS</button>
 <button data-t="timeline">Timeline</button>
 </nav>
 <div id="graphwrap">
@@ -102,7 +103,9 @@ Pick one to view, or Compare against the fight currently shown. Delete is key-ga
 <div id="tabbody"></div>
 <div style="margin-top:18px;border-top:1px solid #333;padding-top:12px">
 <h3>Compare another fight</h3>
-<p class="note">Second fight.json (e.g. last Aminon kill): white dashed total overlay + kill-speed/per-player DPS deltas.</p>
+<p class="note">Second fight.json (e.g. last Aminon kill): white dashed total overlay + kill-speed/per-player DPS deltas.
+Or compare against the best (fastest) uploaded kill of the same target + category.</p>
+<p><button id="bestkill">Compare best kill</button> <span class="note" id="beststatus"></span></p>
 <input type="file" id="cmpfile" accept=".json,application/json">
 <div id="cmpout"></div></div>
 </div>
@@ -142,9 +145,22 @@ function tableHtml(metric,unit){
  return h;
 }
 function deathsHtml(){
- var h='<table><thead><tr><th>Time</th><th>Name</th><th>Cause</th></tr></thead><tbody>';
- if(!(F.deaths||[]).length)h+='<tr><td colspan="3">No deaths. Clean.</td></tr>';
- (F.deaths||[]).forEach(function(d){h+='<tr><td>'+esc(d.at)+'</td><td>'+esc(d.name)+'</td><td>'+esc(d.cause)+'</td></tr>';});
+ var h='<table><thead><tr><th>Time</th><th>Name</th><th>Cause</th><th>Death recap (last 15s)</th></tr></thead><tbody>';
+ if(!(F.deaths||[]).length)h+='<tr><td colspan="4">No deaths. Clean.</td></tr>';
+ (F.deaths||[]).forEach(function(d){h+='<tr><td>'+esc(d.at)+'</td><td>'+esc(d.name)+'</td><td>'+esc(d.cause)+'</td><td>'+
+  (d.recap&&d.recap.length?d.recap.map(esc).join('<br>'):'<span class="note">no recap recorded</span>')+'</td></tr>';});
+ return h+'</tbody></table>';
+}
+function wsHtml(){
+ var e=F.ws_efficiency;
+ if(!e||!e.count)return '<p class="note">No WS efficiency data (older fight, or wseff feature off).</p>';
+ var h='<p>WS x'+e.count+' &middot; avg '+fmtN(e.avg_dmg)+' dmg &middot; <b>'+fmtN(e.dmg_per_1000tp)+' dmg/1000 TP</b> &middot; avg TP '+fmtN(e.avg_tp)+
+  ' &middot; misses '+(e.misses||0)+' &middot; held 2000+ TP x'+(e.held_2000||0)+'</p>';
+ h+='<table><thead><tr><th>At</th><th>WS</th><th>Damage</th><th>SC</th><th>TP</th><th>dmg/1000TP</th><th>Interval</th></tr></thead><tbody>';
+ (e.list||[]).forEach(function(w){
+  h+='<tr><td>'+fmtT(w.at||0)+'</td><td>'+esc(w.name)+(w.miss?' MISS':'')+'</td><td class="num">'+fmtN(w.dmg||0)+
+  '</td><td class="num">'+fmtN(w.sc||0)+'</td><td class="num">'+fmtN(w.tp||0)+'</td><td class="num">'+
+  (w.tp?fmtN(((w.dmg||0)+(w.sc||0))/(w.tp/1000)):'-')+'</td><td class="num">'+(w.interval==null?'-':w.interval+'s')+'</td></tr>';});
  return h+'</tbody></table>';
 }
 function buffsHtml(){
@@ -165,6 +181,18 @@ function buffsHtml(){
    '%</span><span class="barwrap"><span class="bar" style="width:'+p+'%;background:#7cb342"></span></span>'+
    Math.round(b.secs)+'s</td></tr>';});
   h+='</tbody></table>';});
+ var dg=F.party_debuffs||{},dn=Object.keys(dg).filter(function(k){return Object.keys(dg[k]||{}).length;}).sort();
+ if(dn.length){
+  h+='<h3>Debuff uptime by player</h3>';
+  dn.forEach(function(who){
+   var bs=Object.keys(dg[who]).map(function(k){return{name:k,secs:dg[who][k]};}).sort(function(a,b){return b.secs-a.secs;});
+   h+='<h3>'+esc(who)+'</h3><table><thead><tr><th>Debuff</th><th class="amt">Uptime</th></tr></thead><tbody>';
+   bs.forEach(function(b){var pp=Math.min(100,b.secs*100/dur);
+    h+='<tr><td>'+esc(b.name)+'</td><td class="amt"><span class="pct">'+pp.toFixed(1)+
+    '%</span><span class="barwrap"><span class="bar" style="width:'+pp+'%;background:#e87fb1"></span></span>'+
+    Math.round(b.secs)+'s</td></tr>';});
+   h+='</tbody></table>';});
+ }
  return h;
 }
 function rolling(d){var o=[],s=0;for(var i=0;i<d.length;i++){s+=d[i]||0;if(i>=10)s-=d[i-10]||0;o.push(s/Math.min(10,i+1));}return o;}
@@ -198,8 +226,16 @@ function draw(){
   cd.forEach(function(v,i){var x=L+(W-L-R)*i/Math.max(1,dur-1),
    y=T+(H-T-B)*(1-v/max);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
   ctx.stroke();ctx.setLineDash([]);}
+ if(F.boss_hp&&F.boss_hp.length&&shown[cur+':Boss HP%']!==false){
+  ctx.strokeStyle='#ff8a8a';ctx.setLineDash([3,3]);ctx.lineWidth=1.6;ctx.beginPath();
+  F.boss_hp.forEach(function(p,i){var x=L+(W-L-R)*p.at/dur,y=T+(H-T-B)*(1-p.hpp/100);
+   i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+  ctx.stroke();ctx.setLineDash([]);
+  lines.push({name:'Boss HP%',color:'#ff8a8a',boss:true,
+   d:F.boss_hp.reduce(function(a,p){a[p.at]=p.hpp;return a;},[])});
+ }
  lines.forEach(function(l){
-  if(shown[cur+':'+l.name]===false)return;
+  if(l.boss||shown[cur+':'+l.name]===false)return;
   ctx.strokeStyle=l.color;ctx.lineWidth=l.name=='Total'?2.2:1.4;ctx.beginPath();
   l.d.forEach(function(v,i){var x=L+(W-L-R)*i/Math.max(1,dur-1),y=T+(H-T-B)*(1-v/max);
    i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
@@ -228,6 +264,7 @@ function draw(){
   ctx.moveTo(px,c.T);ctx.lineTo(px,c.H-c.B);ctx.stroke();
   var rows=[];
   c.lines.forEach(function(l){
+   if(l.boss)return;
    if(shown[cur+':'+l.name]===false)return;
    var v=l.d[sec]||0;
    var py=c.T+(c.H-c.T-c.B)*(1-v/c.max);
@@ -235,9 +272,12 @@ function draw(){
    ctx.arc(px,py,l.name=='Total'?4:3,0,7);ctx.fill();
    rows.push({name:l.name,color:l.color,v:v});});
   rows.sort(function(a,b){return b.v-a.v;});
+  if(F.boss_hp&&F.boss_hp.length&&shown[cur+':Boss HP%']!==false){
+   var bp=null;F.boss_hp.forEach(function(p){if(p.at<=sec)bp=p;});
+   if(bp)rows.push({name:'Boss HP%',color:'#ff8a8a',v:bp.hpp,suffix:'%'});}
   tt.innerHTML='<div class="tt-time">'+fmtT(sec)+'</div>'+rows.map(function(r){
    return '<div class="tt-row"><span style="color:'+r.color+'">'+
-    esc(r.name)+':</span><b>'+fmtN(r.v)+'</b></div>';}).join('');
+    esc(r.name)+':</span><b>'+fmtN(r.v)+(r.suffix||'')+'</b></div>';}).join('');
   tt.style.display='block';
   var wrap=document.getElementById('graphwrap').getBoundingClientRect();
   var tx=e.clientX-wrap.left+16,ty=e.clientY-wrap.top-10;
@@ -256,9 +296,11 @@ function render(){
  }else sub+='Entire Fight '+fmtT(F.duration||0);
  document.getElementById('subtitle').textContent=sub+' · BattleCoach party parse';
  var units={dealt:'DPS',taken:'Taken/s',healed:'HPS'};
- document.getElementById('graphwrap').style.display=(cur=='deaths'||cur=='buffs'||cur=='timeline')?'none':'';
+ document.getElementById('graphwrap').style.display=(cur=='deaths'||cur=='buffs'||cur=='ws'||cur=='timeline')?'none':'';
+ var bk=document.getElementById('bestkill');
+ if(bk)bk.style.display=(F.features&&F.features.bestkill===false)?'none':'';
  document.getElementById('tabbody').innerHTML=
-  cur=='deaths'?deathsHtml():cur=='buffs'?buffsHtml():cur=='timeline'?timelineHtml():tableHtml(cur,units[cur]);
+  cur=='deaths'?deathsHtml():cur=='buffs'?buffsHtml():cur=='ws'?wsHtml():cur=='timeline'?timelineHtml():tableHtml(cur,units[cur]);
  if(units[cur])draw();
 }
 function idleGaps(p){var gaps=[],start=null;
@@ -280,13 +322,49 @@ function timelineHtml(){
  h+='<h3>Idle gaps per player (5s+ no damage)</h3><table><tr><th>Name</th><th>Gaps</th></tr>';
  (F.party||[]).forEach(function(p){var g=idleGaps(p);
   h+='<tr><td>'+esc(p.name)+'</td><td>'+(g.length?g.join(', '):'none')+'</td></tr>';});
- h+='</table><h3>WS / dispels / spikes / deaths</h3><table><tr><th>At</th><th>Kind</th><th>Who</th><th>Detail</th><th>Amount</th></tr>';
- (F.events||[]).forEach(function(ev){
+ var tf=window._tlFilter||'all';
+ h+='</table><h3>Mechanic timeline</h3><p>'+
+  ['all','mechanic','ws','death','spike'].map(function(k){
+   return '<button onclick="window._tlFilter=\''+k+'\';render()"'+
+    (tf==k?' style="color:#fff;border-color:#7ec8f7"':'')+'>'+k+'</button>';}).join(' ')+'</p>'+
+  '<table><tr><th>At</th><th>Kind</th><th>Who</th><th>Detail</th><th>Amount</th></tr>';
+ (F.events||[]).filter(function(ev){return tf=='all'||ev.kind==tf;}).forEach(function(ev){
   h+='<tr><td>'+fmtT(ev.at)+'</td><td>'+esc(ev.kind)+'</td><td>'+esc(ev.who)+'</td><td>'+esc(ev.detail)+'</td><td>'+(ev.amt||'')+'</td></tr>';});
  if(!(F.events||[]).length)h+='<tr><td colspan="5">No timeline events recorded.</td></tr>';
  return h+'</table>';
 }
-function load(obj){
+var curMeta=null;
+function normTarget(t){return String(t||'').toLowerCase().replace(/\s+/g,' ').trim();}
+function bestKillMeta(){
+ var metas=window._fightMetas||[];
+ if(!F||!metas.length)return null;
+ var cat=F.category||(curMeta?metaCat(curMeta):'Other');
+ var cands=metas.filter(function(m){
+  return !m.session&&m.duration>0&&metaCat(m)==cat&&
+   normTarget(m.target)==normTarget(F.target)&&
+   (!curMeta||m.id!=curMeta.id)&&
+   !(m.started&&F.started&&m.started==F.started);});
+ cands.sort(function(a,b){return (a.duration-b.duration)||
+  ((b.total_dps||0)-(a.total_dps||0));});
+ return cands[0]||null;
+}
+function compareBestKill(){
+ var st=document.getElementById('beststatus');
+ if(!F){st.textContent='View a fight first.';return;}
+ if(F.features&&F.features.bestkill===false){
+  st.textContent='bestkill feature is off for this fight.';return;}
+ if(!(window._fightMetas||[]).length){
+  st.textContent='No uploaded fight list loaded yet.';return;}
+ var m=bestKillMeta();
+ if(!m){st.textContent='No other uploaded kill of this target + category to compare.';return;}
+ st.textContent='Loading best kill: '+(m.player||'')+' '+fmtT(m.duration)+'...';
+ fetchFight(m).then(function(f){
+  compareWith(f);
+  st.textContent='Compared vs best other kill: '+(m.player||'Unknown')+
+   ' '+fmtT(m.duration)+' ('+(m.total_dps||'?')+' DPS).';
+ }).catch(function(e){st.textContent=e.message;});
+}
+function load(obj,meta){curMeta=meta||null;
  if(!obj||!Array.isArray(obj.party))throw new Error('Not a BattleCoach fight.json (no party array).');
  F=obj;shown={};CMP=null;document.getElementById('cmpout').innerHTML='';document.getElementById('err').textContent='';render();
 }
@@ -322,10 +400,14 @@ document.getElementById('sample').onclick=function(){
    p.healed_b.push(h);p.healed+=h;}
   party.push(p);});
  load({version:1,target:'Locus Dire Bat (sample)',duration:248,sample_secs:248,
-  party:party,deaths:[{at:'2:31',name:'Sidd',cause:'killed by Locus Dire Bat'}],
+  party:party,deaths:[{at:'2:31',name:'Sidd',cause:'killed by Locus Dire Bat',recap:['2:28 taken Big Slam 2100','2:30 debuff Silence']}],
+  boss_hp:[{at:0,hpp:100,name:'Locus Dire Bat'},{at:62,hpp:75},{at:124,hpp:50},{at:186,hpp:25},{at:248,hpp:0}],boss_name:'Locus Dire Bat',
+  party_debuffs:{Sidd:{Silence:42},Darthjohnboy:{Slow:18}},
+  ws_efficiency:{count:2,misses:0,total:24800,avg_dmg:12400,avg_tp:1500,dmg_per_1000tp:8267,held_2000:0,list:[{at:31,name:'Stardiver',dmg:12400,sc:0,tp:1500,miss:false,interval:null},{at:91,name:'Stardiver',dmg:12400,sc:0,tp:1500,miss:false,interval:60}]},
   buffs:{Haste:240,March:210,'Chaos Roll':180,Protect:248,Shell:248},
   phases:[{at:0,name:'Aminon 100%'},{at:62,name:'75%'},{at:124,name:'50%'},{at:186,name:'25%'}],
   events:[{at:31,kind:'ws',who:'Darthjohnboy',detail:'Stardiver',amt:12400},
+   {at:40,kind:'mechanic',who:'Locus Dire Bat',detail:'readies Big Slam',amt:0},
    {at:64,kind:'dispel',who:'Sylvie',detail:'Dispel',amt:0},
    {at:97,kind:'spike',who:'Sidd',detail:'TP move from Locus Dire Bat',amt:2100},
    {at:151,kind:'death',who:'Sidd',detail:'killed by Locus Dire Bat',amt:0}]});
@@ -349,6 +431,7 @@ function compareWith(o){
   document.getElementById('cmpout').innerHTML=h+'</table>';draw();
  }catch(e){document.getElementById('cmpout').innerHTML='<p class="err">'+esc(e.message)+'</p>';}
 }
+document.getElementById('bestkill').onclick=compareBestKill;
 document.getElementById('cmpfile').onchange=function(){
  var file=this.files[0];if(!file||!F)return;
  file.text().then(function(t){compareWith(JSON.parse(t));});
@@ -432,7 +515,7 @@ function renderFightList(){
    '</td><td><strong>'+esc(tgt)+'</strong>'+(m.session?' <span class="dps">[SESSION]</span><br><span class="dps">kills '+(m.kills||0)+' \u00b7 '+(m.kills_per_hour||0)+' kills/hr</span> \u00b7 EP '+(m.ep||0)+' ('+(m.ep_per_hour||0)+'/hr) \u00b7 downtime '+(m.downtime_pct||0)+'%':'')+((m.zone&&!m.session)?'<br><span class="note">'+esc(m.zone)+'</span>':'')+
    '</td><td>'+fmtT(m.duration||0)+'</td><td class="dps">'+(m.total_dps||'')+
    '</td><td><button data-view="'+r.i+
-   '">View</button> <button data-cmp="'+r.i+'">Compare</button>'+
+   '">View</button> <button data-cmp="'+r.i+'">Compare</button> <button data-best="'+r.i+'">Best</button>'+
    ((m.player=='Darthjohnboy'||m.player=='Stoutheart')?
     ' <button data-del="'+r.i+'" style="color:#ff8a8a">Delete</button>':'')+
    '</td></tr>';}
@@ -515,13 +598,21 @@ document.getElementById('fightlist').addEventListener('click',function(e){
  var vi=e.target.getAttribute&&e.target.getAttribute('data-view');
  var ci=e.target.getAttribute&&e.target.getAttribute('data-cmp');
  var di=e.target.getAttribute&&e.target.getAttribute('data-del');
+ var bi=e.target.getAttribute&&e.target.getAttribute('data-best');
  var st=document.getElementById('fightstatus');
- if(di!==null&&di!==undefined&&metas[di]){
+ if(bi!==null&&bi!==undefined&&metas[bi]){
+  st.textContent='Loading fight + best kill...';
+  fetchFight(metas[bi]).then(function(f){
+   load(f,metas[bi]);
+   document.getElementById('report').scrollIntoView();
+   compareBestKill();
+  }).catch(function(err){st.textContent=err.message;});
+ }else if(di!==null&&di!==undefined&&metas[di]){
   deleteFight(metas[di]);
  }else if(vi!==null&&vi!==undefined&&metas[vi]){
   st.textContent='Loading fight…';
   fetchFight(metas[vi]).then(function(f){
-   load(f);st.textContent='Showing '+(f.target||'fight')+'.';
+   load(f,metas[vi]);st.textContent='Showing '+(f.target||'fight')+'.';
    document.getElementById('report').scrollIntoView();
   }).catch(function(err){st.textContent=err.message;});
  }else if(ci!==null&&ci!==undefined&&metas[ci]){
