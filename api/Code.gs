@@ -324,6 +324,44 @@ function doPost(e) {
         started: started, uploaded_at: new Date().toISOString(),
         total_dps: duration > 0 ? Math.round(total / duration) : 0
       };
+      // v1.9.1 job meta: uploader job (for character rows +
+      // filter/sort by job) + compact party jobs list.
+      var sj = (fight.self_job && typeof fight.self_job === 'object')
+        ? fight.self_job : {};
+      if (!sj.job && Array.isArray(fight.party)) {
+        for (var pi = 0; pi < fight.party.length; pi++) {
+          if (fight.party[pi].name === player && fight.party[pi].job) {
+            sj = fight.party[pi]; break;
+          }
+        }
+      }
+      meta.job = String(sj.job || '').slice(0, 8);
+      meta.sub_job = String(sj.sub_job || '').slice(0, 8);
+      meta.job_level = Number(sj.job_level) || 0;
+      meta.sub_job_level = Number(sj.sub_job_level) || 0;
+      meta.party_jobs = [];
+      var jobsSrc = (fight.jobs && typeof fight.jobs === 'object')
+        ? fight.jobs : {};
+      for (var jn in jobsSrc) {
+        var ji = jobsSrc[jn] || {};
+        if (ji.job) meta.party_jobs.push({
+          name: String(jn).slice(0, 24),
+          job: String(ji.job).slice(0, 8),
+          sub_job: String(ji.sub_job || '').slice(0, 8),
+          job_level: Number(ji.job_level) || 0,
+          sub_job_level: Number(ji.sub_job_level) || 0});
+      }
+      if (!meta.party_jobs.length && Array.isArray(fight.party)) {
+        for (var pj = 0; pj < fight.party.length; pj++) {
+          var pp = fight.party[pj];
+          if (pp && pp.job) meta.party_jobs.push({
+            name: String(pp.name || '').slice(0, 24),
+            job: String(pp.job).slice(0, 8),
+            sub_job: String(pp.sub_job || '').slice(0, 8),
+            job_level: Number(pp.job_level) || 0,
+            sub_job_level: Number(pp.sub_job_level) || 0});
+        }
+      }
       if (fight.session && typeof fight.session === 'object') {
         meta.session = true;
         meta.kills = Number(fight.session.kills) || 0;

@@ -61,14 +61,17 @@ Pick one to view, or Compare against the fight currently shown. Delete is key-ga
 <p><button id="refreshfights">Refresh list</button>
 <span class="note" id="fightstatus">Loading…</span></p>
 <div class="tabs" id="cattabs"></div>
-<p><input id="fightsearch" type="search" placeholder="Search target / zone / player" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px;width:260px">
+<p><input id="fightsearch" type="search" placeholder="Search target / zone / player / job" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px;width:260px">
 <select id="fightplayer" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px"><option value="">All players</option></select>
+<select id="fightjob" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px"><option value="">All jobs</option></select>
 <select id="fightsort" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px">
 <option value="new">Newest first</option><option value="kill">Fastest kill</option>
-<option value="dps">Highest DPS</option><option value="target">Target A-Z</option></select>
+<option value="dps">Highest DPS</option><option value="target">Target A-Z</option>
+<option value="job">Job A-Z</option><option value="player">Player A-Z</option></select>
 <select id="fightgroup" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px">
 <option value="none">No grouping</option><option value="target">Group by target</option>
-<option value="date">Group by date</option><option value="category">Group by category</option></select>
+<option value="date">Group by date</option><option value="category">Group by category</option>
+<option value="job">Group by job</option><option value="player">Group by player</option></select>
 <label class="note"><input type="checkbox" id="showtrash"> Show Other/Exemplar</label></p>
 <div id="fightlist"></div>
 </div>
@@ -119,7 +122,11 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return
 function rows(metric){
  var dur=Math.max(1,F.duration||1), total=0, rs=(F.party||[]).map(function(p){
   var amt=p[metric]||0; total+=amt;
-  return {name:p.name,amount:amt,active_secs:p.active_secs||0,deaths:p.deaths||0,
+  return {name:p.name,job:p.job||((F.jobs||{})[p.name]||{}).job||'',
+   sub_job:p.sub_job||((F.jobs||{})[p.name]||{}).sub_job||'',
+   job_level:p.job_level||((F.jobs||{})[p.name]||{}).job_level||0,
+   sub_job_level:p.sub_job_level||((F.jobs||{})[p.name]||{}).sub_job_level||0,
+   amount:amt,active_secs:p.active_secs||0,deaths:p.deaths||0,
    buckets:p[metric+'_b']||[]};}).filter(function(r){return r.amount>0||metric=='dealt';});
  rs.sort(function(a,b){return b.amount-a.amount||a.name.localeCompare(b.name);});
  rs.forEach(function(r,i){r.color=COLORS[i%COLORS.length];
@@ -136,7 +143,7 @@ function tableHtml(metric,unit){
  var d=rows(metric), max=d.rows.length?d.rows[0].amount:1;
  var h='<table><thead><tr><th>Parse %</th><th>Name</th><th class="amt">Amount</th><th>Active</th><th>'+unit+'</th><th>Deaths</th></tr></thead><tbody>';
  d.rows.forEach(function(r){
-  h+='<tr><td class="parse" style="color:'+parseColor(r.pct)+'">'+Math.round(r.pct)+'</td><td style="color:'+r.color+'">'+esc(r.name)+
+  h+='<tr><td class="parse" style="color:'+parseColor(r.pct)+'">'+Math.round(r.pct)+'</td><td style="color:'+r.color+'">'+esc(r.name)+(r.job?' <span class="note">'+esc(jobLabel(r))+'</span>':'')+
   '</td><td class="amt"><span class="pct">'+r.pct.toFixed(2)+'%</span><span class="barwrap"><span class="bar" style="width:'+
   (max?r.amount*100/max:0)+'%;background:'+r.color+'"></span></span>'+fmtAmt(r.amount)+
   '</td><td class="num">'+r.active.toFixed(2)+'%</td><td class="dps">'+fmtN(r.dps)+'</td><td class="num">'+r.deaths+'</td></tr>';});
@@ -290,7 +297,7 @@ function draw(){
 function render(){
  document.getElementById('report').style.display='';
  document.getElementById('title').textContent=F.target||'Fight';
- var sub=(F.category||'Other')+' · '+(F.zone?F.zone+' · ':'');
+ var sub=(F.category||'Other')+' · '+(F.zone?F.zone+' · ':'')+(F.self_job&&F.self_job.job?jobLabel(F.self_job)+' · ':'');
  if(F.session){var st=F.session;
   sub+='Session '+fmtT(F.duration||0)+' · kills '+(st.kills||0)+' ('+Math.round(st.kills_per_hour||0)+'/hr) · EP '+(st.ep||0)+' ('+Math.round(st.ep_per_hour||0)+'/hr) · downtime '+(st.downtime_secs||0)+'s ('+Math.round(st.downtime_pct||0)+'%, longest '+(st.longest_gap_secs||0)+'s)';
  }else sub+='Entire Fight '+fmtT(F.duration||0);
@@ -484,10 +491,25 @@ function buildPlayerFilter(){
   Object.keys(seen).sort().map(function(n){
    return '<option'+(n==cur?' selected':'')+'>'+esc(n)+'</option>';}).join('');
 }
+function jobLabel(j){if(!j||!j.job)return '';
+ return j.job+(j.job_level||'')+(j.sub_job?'/'+j.sub_job+(j.sub_job_level||''):'');}
+function metaJobs(m){var out=[];
+ if(m.job)out.push(m.job);
+ (m.party_jobs||[]).forEach(function(p){if(p.job&&out.indexOf(p.job)<0)out.push(p.job);});
+ return out;}
+function buildJobFilter(){
+ var sel=document.getElementById('fightjob'),cur=sel.value,seen={};
+ (window._fightMetas||[]).forEach(function(m){
+  metaJobs(m).forEach(function(j){seen[j]=1;});});
+ sel.innerHTML='<option value="">All jobs</option>'+
+  Object.keys(seen).sort().map(function(n){
+   return '<option'+(n==cur?' selected':'')+'>'+esc(n)+'</option>';}).join('');
+}
 function renderFightList(){
  var metas=(window._fightMetas||[]).slice();
  var q=(document.getElementById('fightsearch').value||'').toLowerCase();
  var player=document.getElementById('fightplayer').value;
+ var job=document.getElementById('fightjob').value;
  var sort=document.getElementById('fightsort').value;
  var group=document.getElementById('fightgroup').value;
  var showTrash=document.getElementById('showtrash').checked;
@@ -495,12 +517,15 @@ function renderFightList(){
   if(curCat!='All'&&metaCat(r.m)!=curCat)return false;
   if(curCat=='All'&&!showTrash&&!r.m.session&&(metaCat(r.m)=='Other'||metaCat(r.m)=='Exemplar'))return false;
   if(player&&r.m.player!=player)return false;
-  if(q&&((r.m.target||'')+' '+(r.m.zone||'')+' '+(r.m.player||'')+' '+metaCat(r.m)).toLowerCase().indexOf(q)<0)return false;
+  if(job&&metaJobs(r.m).indexOf(job)<0)return false;
+  if(q&&((r.m.target||'')+' '+(r.m.zone||'')+' '+(r.m.player||'')+' '+metaCat(r.m)+' '+jobLabel(r.m)+' '+(r.m.party_jobs||[]).map(function(p){return p.name+' '+jobLabel(p);}).join(' ')).toLowerCase().indexOf(q)<0)return false;
   return true;});
  rows.sort(function(a,b){
   if(sort=='kill')return (a.m.duration||0)-(b.m.duration||0);
   if(sort=='dps')return (b.m.total_dps||0)-(a.m.total_dps||0);
   if(sort=='target')return String(a.m.target||'').localeCompare(String(b.m.target||''));
+  if(sort=='job')return String(a.m.job||'ZZZ').localeCompare(String(b.m.job||'ZZZ'))||String(a.m.player||'').localeCompare(String(b.m.player||''));
+  if(sort=='player')return String(a.m.player||'').localeCompare(String(b.m.player||''))||String(a.m.job||'').localeCompare(String(b.m.job||''));
   return String(b.m.uploaded_at||'').localeCompare(String(a.m.uploaded_at||''));});
  document.getElementById('fightstatus').textContent=
   rows.length+' of '+metas.length+' uploaded fight(s) shown'+
@@ -511,7 +536,7 @@ function renderFightList(){
   var tgt=m.target||'Fight';
   if(m.session&&/^Exemplar session/.test(tgt))
    tgt='Exemplar'+(m.zone?' \u2014 '+m.zone:'')+tgt.replace(/^Exemplar session/,'').replace(/^ \((.*) x(\d+)\)$/,' \u2014 $1 x$2');
-  return '<tr><td><strong>'+esc(m.player||'Unknown')+'</strong><br><span class="note">'+esc(fightWhen(m))+'</span></td><td>'+esc(metaCat(m))+
+  return '<tr><td><strong>'+esc(m.player||'Unknown')+'</strong>'+(m.job?' <span class="dps">'+esc(jobLabel(m))+'</span>':'')+'<br><span class="note">'+esc(fightWhen(m))+'</span>'+((m.party_jobs&&m.party_jobs.length>1)?'<br><span class="note">'+m.party_jobs.map(function(p){return esc(p.name)+' '+esc(jobLabel(p));}).join(' \u00b7 ')+'</span>':'')+'</td><td>'+esc(metaCat(m))+
    '</td><td><strong>'+esc(tgt)+'</strong>'+(m.session?' <span class="dps">[SESSION]</span><br><span class="dps">kills '+(m.kills||0)+' \u00b7 '+(m.kills_per_hour||0)+' kills/hr</span> \u00b7 EP '+(m.ep||0)+' ('+(m.ep_per_hour||0)+'/hr) \u00b7 downtime '+(m.downtime_pct||0)+'%':'')+((m.zone&&!m.session)?'<br><span class="note">'+esc(m.zone)+'</span>':'')+
    '</td><td>'+fmtT(m.duration||0)+'</td><td class="dps">'+(m.total_dps||'')+
    '</td><td><button data-view="'+r.i+
@@ -524,9 +549,11 @@ function renderFightList(){
  if(group=='none'){
   document.getElementById('fightlist').innerHTML=head+rows.map(rowHtml).join('')+'</tbody></table>';
   return;}
- var groups={},order=[];
+  var groups={},order=[];
  rows.forEach(function(r){var k=group=='target'?(r.m.target||'Fight'):
    group=='category'?metaCat(r.m):
+   group=='job'?(r.m.job||'Unknown job'):
+   group=='player'?(r.m.player||'Unknown'):
    (r.m.started?new Date(r.m.started*1000).toLocaleDateString():'Unknown date');
   if(!groups[k]){groups[k]=[];order.push(k);}groups[k].push(r);});
  document.getElementById('fightlist').innerHTML=order.map(function(k){
@@ -536,7 +563,7 @@ function renderFightList(){
 document.getElementById('cattabs').addEventListener('click',function(e){
  var c=e.target.getAttribute&&e.target.getAttribute('data-cat');
  if(!c)return;curCat=c;buildCatTabs();renderFightList();});
-['fightsearch','fightplayer','fightsort','fightgroup','showtrash'].forEach(function(id){
+['fightsearch','fightplayer','fightjob','fightsort','fightgroup','showtrash'].forEach(function(id){
  document.getElementById(id).addEventListener('input',renderFightList);
  document.getElementById(id).addEventListener('change',renderFightList);});
 function loadFightList(){
@@ -553,7 +580,7 @@ function loadFightList(){
    return;
   }
   window._fightMetas=data.fights;
-  buildCatTabs(); buildPlayerFilter(); renderFightList();
+  buildCatTabs(); buildPlayerFilter(); buildJobFilter(); renderFightList();
  }).catch(function(e){st.textContent=e.message;});
 }
 function fetchFight(m){
