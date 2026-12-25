@@ -96,6 +96,7 @@ Pick one to view, or Compare against the fight currently shown. Delete is key-ga
 <button data-t="deaths">Deaths</button>
 <button data-t="buffs">Buffs</button>
 <button data-t="ws">WS</button>
+<button data-t="parse">Parse</button>
 <button data-t="timeline">Timeline</button>
 </nav>
 <div id="graphwrap">
@@ -173,6 +174,55 @@ function wsHtml(){
   '</td><td class="num">'+fmtN(w.sc||0)+'</td><td class="num">'+fmtN(w.tp||0)+'</td><td class="num">'+
   (w.tp?fmtN(((w.dmg||0)+(w.sc||0))/(w.tp/1000)):'-')+'</td><td class="num">'+(w.interval==null?'-':w.interval+'s')+'</td></tr>';});
  return h+'</tbody></table>';
+}
+function parseHtml(F){
+ var party=(F.party||[]).filter(function(p){return p.parse;});
+ if(F.features&&F.features.parse===false)
+  return '<p class="note">Parse stats off for this fight (//coach feature parse on).</p>';
+ if(!party.length)
+  return '<p class="note">No parse data (older fight, before v1.10).</p>';
+ party.sort(function(a,b){return (b.dealt||0)-(a.dealt||0);});
+ function pc(n,d){return d>0?(n*100/d).toFixed(1)+'%':'-';}
+ function av(t,n){return n>0?fmtN(t/n):'-';}
+ var h='<p class="note">Per-player parse stats. Classification adapted from Parse v1.64 by Flippant (BSD 3-Clause). Ability tally is per target hit. Multi = swings per round by hand; killing blow truncates a round.</p>';
+ party.forEach(function(p){
+  var pr=p.parse,m=pr.melee||{},r=pr.ranged||{},d=pr.defense||{};
+  h+='<h3>'+esc(p.name)+(p.job?' <span class="note">'+esc(jobLabel(p))+'</span>':'')+'</h3>';
+  h+='<table><thead><tr><th>Stat</th><th>Melee</th><th>Ranged</th></tr></thead><tbody>'+
+   '<tr><td>Accuracy</td><td>'+pc(m.hit,(m.hit||0)+(m.miss||0))+' ('+(m.hit||0)+'/'+((m.hit||0)+(m.miss||0))+')</td><td>'+pc(r.hit,(r.hit||0)+(r.miss||0))+' ('+(r.hit||0)+'/'+((r.hit||0)+(r.miss||0))+')</td></tr>'+
+   '<tr><td>Crit rate</td><td>'+pc(m.crit,m.hit)+' ('+(m.crit||0)+')</td><td>'+pc(r.crit,r.hit)+' ('+(r.crit||0)+')</td></tr>'+
+   '<tr><td>Avg hit / crit</td><td>'+av(m.damage,m.hit)+' / '+av(m.crit_damage,m.crit)+'</td><td>'+av(r.damage,r.hit)+' / '+av(r.crit_damage,r.crit)+'</td></tr>'+
+   '<tr><td>Damage</td><td>'+fmtN(m.damage||0)+'</td><td>'+fmtN(r.damage||0)+'</td></tr></tbody></table>';
+  function multi(label,mm){mm=mm||{};var counts=[];
+   for(var n=1;n<=8;n++){var c=(mm.counts||{})[n]||(mm.counts||{})[String(n)]||0;
+    if(c)counts.push(n+'x:'+c);}
+   return label+' '+(mm.rounds?(mm.swings/mm.rounds).toFixed(2):'0.00')+'/round ('+(mm.rounds||0)+' rounds, '+(mm.swings||0)+' swings) '+counts.join(' ');}
+  h+='<p>'+multi('Multi main',pr.multi_main)+'<br>'+multi('Multi off',pr.multi_off)+'</p>';
+  h+='<p>Add. effect '+fmtN((pr.add_effect||{}).damage||0)+' x'+((pr.add_effect||{}).tally||0)+
+   ' &middot; Spike/counter '+fmtN((pr.spike||{}).damage||0)+' x'+((pr.spike||{}).tally||0)+
+   ' &middot; Skillchain '+fmtN((pr.skillchain||{}).damage||0)+' x'+((pr.skillchain||{}).tally||0)+'</p>';
+  if(d.incoming)h+='<p>Defense: incoming '+d.incoming+' &middot; evade '+pc(d.evade,d.incoming)+' ('+(d.evade||0)+
+   ') &middot; parry '+pc(d.parry,d.incoming-(d.evade||0))+' ('+(d.parry||0)+
+   ') &middot; block '+pc(d.block,d.incoming-(d.evade||0)-(d.parry||0))+' ('+(d.block||0)+
+   ') &middot; intimidate '+(d.intimidate||0)+' &middot; absorb '+(d.absorb||0)+
+   ' &middot; retaliation '+(d.retaliation||0)+'/'+(d.retaliation_denom||0)+' ('+fmtN(d.retaliation_damage||0)+' dmg)</p>';
+  [['Weapon Skills',pr.ws],['Job Abilities',pr.ja],['Spells',pr.spell],['Magic Bursts',pr.mb]].forEach(function(cat){
+   var b=cat[1]||{};if(!b.tally)return;
+   h+='<h4>'+cat[0]+'</h4><table><thead><tr><th>Ability</th><th>Uses</th><th>Damage</th><th>Avg</th><th>Max</th><th>Miss</th></tr></thead><tbody>';
+   Object.keys(b.abilities||{}).map(function(k){return{name:k,a:b.abilities[k]};})
+    .sort(function(x,y){return (y.a.damage||0)-(x.a.damage||0);})
+    .forEach(function(row){var a=row.a;
+     h+='<tr><td>'+esc(row.name)+'</td><td>'+a.tally+'</td><td>'+fmtN(a.damage||0)+'</td><td>'+
+      av(a.damage,a.tally-(a.miss||0))+'</td><td>'+fmtN(a.max||0)+'</td><td>'+(a.miss||0)+'</td></tr>';});
+   h+='</tbody></table>';});
+  var enf=pr.enfeeble||{};
+  if((enf.land||0)+(enf.resist||0)>0){
+   h+='<h4>Enfeebles</h4><table><thead><tr><th>Spell</th><th>Landed</th><th>Resisted</th><th>Land %</th></tr></thead><tbody>';
+   Object.keys(enf.abilities||{}).sort().forEach(function(k){var e=enf.abilities[k];
+    h+='<tr><td>'+esc(k)+'</td><td>'+e.land+'</td><td>'+e.resist+'</td><td>'+pc(e.land,e.land+e.resist)+'</td></tr>';});
+   h+='</tbody></table>';}
+ });
+ return h;
 }
 function buffsHtml(){
  var dur=Math.max(1,F.sample_secs||F.duration||1);
@@ -307,11 +357,11 @@ function render(){
  }else sub+='Entire Fight '+fmtT(F.duration||0);
  document.getElementById('subtitle').textContent=sub+' · BattleCoach party parse';
  var units={dealt:'DPS',taken:'Taken/s',healed:'HPS'};
- document.getElementById('graphwrap').style.display=(cur=='deaths'||cur=='buffs'||cur=='ws'||cur=='timeline')?'none':'';
+ document.getElementById('graphwrap').style.display=(cur=='deaths'||cur=='buffs'||cur=='ws'||cur=='parse'||cur=='timeline')?'none':'';
  var bk=document.getElementById('bestkill');
  if(bk)bk.style.display=(F.features&&F.features.bestkill===false)?'none':'';
  document.getElementById('tabbody').innerHTML=
-  cur=='deaths'?deathsHtml():cur=='buffs'?buffsHtml():cur=='ws'?wsHtml():cur=='timeline'?timelineHtml():tableHtml(cur,units[cur]);
+  cur=='deaths'?deathsHtml():cur=='buffs'?buffsHtml():cur=='ws'?wsHtml():cur=='parse'?parseHtml(F):cur=='timeline'?timelineHtml():tableHtml(cur,units[cur]);
  if(units[cur])draw();
 }
 function idleGaps(p){var gaps=[],start=null;
