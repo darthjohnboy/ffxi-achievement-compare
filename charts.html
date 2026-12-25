@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BattleCoach Charts — Checklist Comparison</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+body{background:#111;color:#ddd}
+.charts-wrap{max-width:1280px;margin:auto;padding:16px 20px}
+.charts-head{background:#0d2133;padding:14px 20px;border-radius:8px}
+.charts-head h1{margin:0;color:#fff;font-size:24px}
+.charts-head .sub{color:#7ee787}
+.drop{border:2px dashed #445;border-radius:8px;padding:22px;text-align:center;margin:16px 0;background:#161616}
+.drop.over{border-color:#7ec8f7}
+.drop button,.tabs button{background:#223;color:#ddd;border:1px solid #445;border-radius:6px;padding:8px 14px;cursor:pointer;font-size:15px}
+.tabs{margin:10px 0}
+.tabs button{background:none;border:0;color:#aaa}
+.tabs button.on{color:#fff;border-bottom:2px solid #7ec8f7}
+.legend{font-size:13px;margin:6px 0}
+.legend span{cursor:pointer;margin-right:14px}
+canvas{width:100%;height:340px;background:#161616;border:1px solid #2a2a2a}
+table{width:100%;border-collapse:collapse;margin-top:14px;font-size:14px}
+th{color:#999;text-align:left;padding:6px 8px;border-bottom:1px solid #333}
+td{padding:5px 8px;border-bottom:1px solid #222}
+.parse{color:#e87fb1;text-align:center}
+.amt{width:46%}.pct{display:inline-block;width:64px}
+.barwrap{display:inline-block;width:55%;height:16px;background:#222;vertical-align:middle;margin-right:8px}
+.bar{display:block;height:16px}.dps{color:#b7e07a}
+tr.total td{font-weight:bold;border-top:2px solid #444}
+.note{color:#999}.err{color:#ff8a8a}
+textarea{width:100%;height:70px;background:#161616;color:#ddd;border:1px solid #333}
+a{color:#7ec8f7}
+</style>
+</head>
+<body>
+<div class="charts-wrap">
+<p><a href="index.html">&larr; Checklist Comparison</a></p>
+<header class="charts-head">
+<h1 id="title">BattleCoach Charts</h1>
+<div class="sub" id="subtitle">FFLogs-style party parse — upload a BattleCoach fight.json</div>
+</header>
+
+<div class="drop" id="drop">
+<p>Drop <b>fight.json</b> here (from <code>Windower/addons/battlecoach/data/</code> after a fight, or <code>//coach graph</code>), or</p>
+<p><button id="pick">Choose fight.json</button>
+<button id="sample">Load sample fight</button></p>
+<input type="file" id="file" accept=".json,application/json" style="display:none">
+<details><summary>Paste JSON instead</summary>
+<textarea id="paste" placeholder='{"version":1,"target":"...","duration":...,"party":[...]}'></textarea>
+<p><button id="pastebtn">Render pasted JSON</button></p></details>
+<p class="note">Everything renders in your browser. Nothing is uploaded anywhere, no keys involved.</p>
+<p class="err" id="err"></p>
+</div>
+
+<div id="report" style="display:none">
+<nav class="tabs" id="tabs">
+<button data-t="dealt" class="on">Damage Done</button>
+<button data-t="taken">Damage Taken</button>
+<button data-t="healed">Healing</button>
+<button data-t="deaths">Deaths</button>
+<button data-t="buffs">Buffs</button>
+</nav>
+<div id="graphwrap">
+<div class="legend" id="legend"></div>
+<canvas id="cv" width="1240" height="340"></canvas>
+</div>
+<div id="tabbody"></div>
+</div>
+<footer class="note"><p>Battlecoach: for all your Mrsnafu needs · Graph = 10s rolling DPS. Click legend names to toggle lines.</p></footer>
+</div>
+
+<script>
+var COLORS=['#e87fb1','#c2185b','#3f6fd8','#7cb342','#ab47bc','#90caf9','#26a69a','#fdd835','#ff7043','#8d6e63','#5c6bc0','#ec407a','#66bb6a','#ffa726','#29b6f6','#d4e157','#bdbdbd','#f06292'];
+var F=null, cur='dealt', shown={};
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function rows(metric){
+ var dur=Math.max(1,F.duration||1), total=0, rs=(F.party||[]).map(function(p){
+  var amt=p[metric]||0; total+=amt;
+  return {name:p.name,amount:amt,active_secs:p.active_secs||0,deaths:p.deaths||0,
+   buckets:p[metric+'_b']||[]};}).filter(function(r){return r.amount>0||metric=='dealt';});
+ rs.sort(function(a,b){return b.amount-a.amount||a.name.localeCompare(b.name);});
+ rs.forEach(function(r,i){r.color=COLORS[i%COLORS.length];
+  r.pct=total?r.amount*100/total:0;
+  r.active=Math.min(100,r.active_secs*100/dur); r.dps=r.amount/dur;});
+ return {rows:rs,total:total,dur:dur};
+}
+function tableHtml(metric,unit){
+ var d=rows(metric), max=d.rows.length?d.rows[0].amount:1;
+ var h='<table><thead><tr><th>Parse %</th><th>Name</th><th class="amt">Amount</th><th>Active</th><th>'+unit+'</th><th>Deaths</th></tr></thead><tbody>';
+ d.rows.forEach(function(r){
+  h+='<tr><td class="parse">'+Math.round(r.pct)+'</td><td style="color:'+r.color+'">'+esc(r.name)+
+  '</td><td class="amt"><span class="pct">'+r.pct.toFixed(2)+'%</span><span class="barwrap"><span class="bar" style="width:'+
+  (max?r.amount*100/max:0)+'%;background:'+r.color+'"></span></span>'+Math.round(r.amount)+
+  '</td><td>'+r.active.toFixed(2)+'%</td><td class="dps">'+Math.round(r.dps)+'</td><td>'+r.deaths+'</td></tr>';});
+ h+='<tr class="total"><td></td><td>Total</td><td class="amt">'+Math.round(d.total)+
+  '</td><td>'+d.dur+'s</td><td class="dps">'+Math.round(d.total/d.dur)+'</td><td></td></tr></tbody></table>';
+ return h;
+}
+function deathsHtml(){
+ var h='<table><thead><tr><th>Time</th><th>Name</th><th>Cause</th></tr></thead><tbody>';
+ if(!(F.deaths||[]).length)h+='<tr><td colspan="3">No deaths. Clean.</td></tr>';
+ (F.deaths||[]).forEach(function(d){h+='<tr><td>'+esc(d.at)+'</td><td>'+esc(d.name)+'</td><td>'+esc(d.cause)+'</td></tr>';});
+ return h+'</tbody></table>';
+}
+function buffsHtml(){
+ var dur=Math.max(1,F.sample_secs||F.duration||1);
+ var bs=Object.keys(F.buffs||{}).map(function(k){return{name:k,secs:F.buffs[k]};})
+  .sort(function(a,b){return b.secs-a.secs;});
+ var h='<p class="note">Your buff uptime (party/trust buffs are not visible to the addon).</p>'+
+  '<table><thead><tr><th>Buff</th><th class="amt">Uptime</th></tr></thead><tbody>';
+ if(!bs.length)h+='<tr><td colspan="2">No buff data.</td></tr>';
+ bs.forEach(function(b){var p=Math.min(100,b.secs*100/dur);
+  h+='<tr><td>'+esc(b.name)+'</td><td class="amt"><span class="pct">'+p.toFixed(1)+
+  '%</span><span class="barwrap"><span class="bar" style="width:'+p+'%;background:#7cb342"></span></span>'+
+  Math.round(b.secs)+'s</td></tr>';});
+ return h+'</tbody></table>';
+}
+function rolling(d){var o=[],s=0;for(var i=0;i<d.length;i++){s+=d[i]||0;if(i>=10)s-=d[i-10]||0;o.push(s/Math.min(10,i+1));}return o;}
+function fmtT(s){return Math.floor(s/60)+':'+('0'+(s%60)).slice(-2);}
+function draw(){
+ var d=rows(cur), dur=d.dur, cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+ var W=cv.width,H=cv.height,L=64,R=16,T=14,B=30;
+ var tot=[]; for(var s=0;s<dur;s++){var v=0;d.rows.forEach(function(r){v+=r.buckets[s]||0;});tot.push(v);}
+ var lines=[{name:'Total',color:'#7ec8f7',d:rolling(tot)}].concat(
+  d.rows.map(function(r){return{name:r.name,color:r.color,d:rolling(r.buckets)};}));
+ ctx.clearRect(0,0,W,H);
+ var max=1; lines.forEach(function(l){if(shown[cur+':'+l.name]===false)return;
+  l.d.forEach(function(v){if(v>max)max=v;});});
+ ctx.strokeStyle='#333';ctx.fillStyle='#888';ctx.font='12px Segoe UI';
+ for(var g=0;g<=4;g++){var y=T+(H-T-B)*g/4,v=max*(1-g/4);
+  ctx.beginPath();ctx.moveTo(L,y);ctx.lineTo(W-R,y);ctx.stroke();
+  ctx.fillText(v>=1000?Math.round(v/100)/10+'k':Math.round(v),8,y+4);}
+ var step=dur>240?60:(dur>90?30:10);
+ for(var t=0;t<=dur;t+=step){ctx.fillText(fmtT(t),L+(W-L-R)*t/dur-12,H-8);}
+ lines.forEach(function(l){
+  if(shown[cur+':'+l.name]===false)return;
+  ctx.strokeStyle=l.color;ctx.lineWidth=l.name=='Total'?2.2:1.4;ctx.beginPath();
+  l.d.forEach(function(v,i){var x=L+(W-L-R)*i/Math.max(1,dur-1),y=T+(H-T-B)*(1-v/max);
+   i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+  ctx.stroke();});
+ var lg=document.getElementById('legend');lg.innerHTML='';
+ lines.forEach(function(l){var el=document.createElement('span');
+  var on=shown[cur+':'+l.name]!==false;
+  el.style.color=on?l.color:'#666';el.textContent='- '+l.name;
+  el.onclick=function(){shown[cur+':'+l.name]=!on;draw();};
+  lg.appendChild(el);});
+}
+function render(){
+ document.getElementById('report').style.display='';
+ document.getElementById('title').textContent=F.target||'Fight';
+ document.getElementById('subtitle').textContent='Entire Fight '+fmtT(F.duration||0)+' · BattleCoach party parse';
+ var units={dealt:'DPS',taken:'Taken/s',healed:'HPS'};
+ document.getElementById('graphwrap').style.display=(cur=='deaths'||cur=='buffs')?'none':'';
+ document.getElementById('tabbody').innerHTML=
+  cur=='deaths'?deathsHtml():cur=='buffs'?buffsHtml():tableHtml(cur,units[cur]);
+ if(units[cur])draw();
+}
+function load(obj){
+ if(!obj||!Array.isArray(obj.party))throw new Error('Not a BattleCoach fight.json (no party array).');
+ F=obj;shown={};document.getElementById('err').textContent='';render();
+}
+function loadText(t){try{load(JSON.parse(t));}catch(e){document.getElementById('err').textContent=e.message;}}
+document.getElementById('tabs').addEventListener('click',function(e){
+ if(e.target.tagName!='BUTTON')return;
+ cur=e.target.getAttribute('data-t');
+ var b=this.querySelectorAll('button');
+ for(var i=0;i<b.length;i++)b[i].className=b[i]==e.target?'on':'';
+ if(F)render();
+});
+var file=document.getElementById('file');
+document.getElementById('pick').onclick=function(){file.click();};
+file.onchange=function(){if(file.files[0])file.files[0].text().then(loadText);};
+var drop=document.getElementById('drop');
+drop.ondragover=function(e){e.preventDefault();drop.className='drop over';};
+drop.ondragleave=function(){drop.className='drop';};
+drop.ondrop=function(e){e.preventDefault();drop.className='drop';
+ if(e.dataTransfer.files[0])e.dataTransfer.files[0].text().then(loadText);};
+document.getElementById('pastebtn').onclick=function(){
+ loadText(document.getElementById('paste').value);};
+document.getElementById('sample').onclick=function(){
+ var names=['Darthjohnboy','Sidd','Stoutheart','Makenshi','Sylvie','Monberaux'],party=[];
+ names.forEach(function(n,i){
+  var p={name:n,dealt:0,taken:0,healed:0,active_secs:248,deaths:n=='Sidd'?1:0,
+   dealt_b:[],taken_b:[],healed_b:[]},base=(7-i)*260;
+  for(var s=0;s<248;s++){
+   var d=Math.floor(base*((s%62<12)?2.4:1)*(0.5+Math.random()));
+   if(n=='Monberaux')d=Math.floor(d*0.2);
+   p.dealt_b.push(d);p.dealt+=d;
+   var t=Math.floor(Math.random()*180);p.taken_b.push(t);p.taken+=t;
+   var h=(n=='Monberaux'||n=='Sylvie')?Math.floor(Math.random()*700):0;
+   p.healed_b.push(h);p.healed+=h;}
+  party.push(p);});
+ load({version:1,target:'Locus Dire Bat (sample)',duration:248,sample_secs:248,
+  party:party,deaths:[{at:'2:31',name:'Sidd',cause:'killed by Locus Dire Bat'}],
+  buffs:{Haste:240,March:210,'Chaos Roll':180,Protect:248,Shell:248}});
+};
+</script>
+</body>
+</html>
