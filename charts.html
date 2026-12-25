@@ -43,10 +43,20 @@ a{color:#7ec8f7}
 
 <div class="drop" id="uploaded">
 <h3 style="margin-top:0">Uploaded fights</h3>
-<p class="note">Auto-uploaded from BattleCoach at fight end (<code>//coach upload auto on</code>).
+<p class="note">Auto-uploaded important boss/arena fights from BattleCoach (EP/trash stays local unless <code>//coach upload</code> forces it; tag with <code>//coach category &lt;name&gt;</code>).
 Pick one to view, or Compare against the fight currently shown.</p>
 <p><button id="refreshfights">Refresh list</button>
 <span class="note" id="fightstatus">Loading…</span></p>
+<div class="tabs" id="cattabs"></div>
+<p><input id="fightsearch" type="search" placeholder="Search target / zone / player" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px;width:260px">
+<select id="fightplayer" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px"><option value="">All players</option></select>
+<select id="fightsort" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px">
+<option value="new">Newest first</option><option value="kill">Fastest kill</option>
+<option value="dps">Highest DPS</option><option value="target">Target A-Z</option></select>
+<select id="fightgroup" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px">
+<option value="none">No grouping</option><option value="target">Group by target</option>
+<option value="date">Group by date</option><option value="category">Group by category</option></select>
+<label class="note"><input type="checkbox" id="showtrash"> Show Other/EP</label></p>
 <div id="fightlist"></div>
 </div>
 
@@ -173,7 +183,7 @@ function draw(){
 function render(){
  document.getElementById('report').style.display='';
  document.getElementById('title').textContent=F.target||'Fight';
- document.getElementById('subtitle').textContent='Entire Fight '+fmtT(F.duration||0)+' · BattleCoach party parse';
+ document.getElementById('subtitle').textContent=((F.category||'Other/EP')+' · '+(F.zone?F.zone+' · ':'')+'Entire Fight '+fmtT(F.duration||0)+' · BattleCoach party parse');
  var units={dealt:'DPS',taken:'Taken/s',healed:'HPS'};
  document.getElementById('graphwrap').style.display=(cur=='deaths'||cur=='buffs'||cur=='timeline')?'none':'';
  document.getElementById('tabbody').innerHTML=
@@ -298,6 +308,75 @@ function fightWhen(m){
   (m.uploaded_at?new Date(m.uploaded_at):null);
  return d?d.toLocaleString():'';
 }
+
+var CATEGORIES=['All','Sortie','Dynamis Divergence','Omen','Aeonics','Limbus','Odyssey','HTMB','Ambuscade','Domain','Other/EP'];
+var curCat='All';
+function metaCat(m){return m.category||'Other/EP';}
+function buildCatTabs(){
+ var counts={};(window._fightMetas||[]).forEach(function(m){
+  counts[metaCat(m)]=(counts[metaCat(m)]||0)+1;});
+ var h='';CATEGORIES.forEach(function(c){
+  var n=c=='All'?(window._fightMetas||[]).length:(counts[c]||0);
+  h+='<button data-cat="'+esc(c)+'" class="'+(curCat==c?'on':'')+'">'+
+   esc(c)+' ('+n+')</button>';});
+ document.getElementById('cattabs').innerHTML=h;
+}
+function buildPlayerFilter(){
+ var sel=document.getElementById('fightplayer'),cur=sel.value,seen={};
+ (window._fightMetas||[]).forEach(function(m){if(m.player)seen[m.player]=1;});
+ sel.innerHTML='<option value="">All players</option>'+
+  Object.keys(seen).sort().map(function(n){
+   return '<option'+(n==cur?' selected':'')+'>'+esc(n)+'</option>';}).join('');
+}
+function renderFightList(){
+ var metas=(window._fightMetas||[]).slice();
+ var q=(document.getElementById('fightsearch').value||'').toLowerCase();
+ var player=document.getElementById('fightplayer').value;
+ var sort=document.getElementById('fightsort').value;
+ var group=document.getElementById('fightgroup').value;
+ var showTrash=document.getElementById('showtrash').checked;
+ var rows=metas.map(function(m,i){return{m:m,i:i};}).filter(function(r){
+  if(curCat!='All'&&metaCat(r.m)!=curCat)return false;
+  if(curCat=='All'&&!showTrash&&metaCat(r.m)=='Other/EP')return false;
+  if(player&&r.m.player!=player)return false;
+  if(q&&((r.m.target||'')+' '+(r.m.zone||'')+' '+(r.m.player||'')+' '+metaCat(r.m)).toLowerCase().indexOf(q)<0)return false;
+  return true;});
+ rows.sort(function(a,b){
+  if(sort=='kill')return (a.m.duration||0)-(b.m.duration||0);
+  if(sort=='dps')return (b.m.total_dps||0)-(a.m.total_dps||0);
+  if(sort=='target')return String(a.m.target||'').localeCompare(String(b.m.target||''));
+  return String(b.m.uploaded_at||'').localeCompare(String(a.m.uploaded_at||''));});
+ document.getElementById('fightstatus').textContent=
+  rows.length+' of '+metas.length+' uploaded fight(s) shown'+
+  (curCat=='All'&&!showTrash?' (Other/EP hidden)':'')+'.';
+ if(!rows.length){document.getElementById('fightlist').innerHTML=
+  '<p class="note">No fights match. Pick another category or show Other/EP.</p>';return;}
+ function rowHtml(r){var m=r.m;
+  return '<tr><td>'+esc(fightWhen(m))+'</td><td>'+esc(metaCat(m))+
+   '</td><td>'+esc(m.target||'Fight')+(m.zone?'<br><span class="note">'+esc(m.zone)+'</span>':'')+
+   '</td><td>'+fmtT(m.duration||0)+'</td><td class="dps">'+(m.total_dps||'')+
+   '</td><td>'+esc(m.player||'')+'</td><td><button data-view="'+r.i+
+   '">View</button> <button data-cmp="'+r.i+'">Compare</button></td></tr>';}
+ var head='<table><thead><tr><th>When</th><th>Category</th><th>Target</th>'+
+  '<th>Kill</th><th>Total DPS</th><th>Uploaded by</th><th></th></tr></thead><tbody>';
+ if(group=='none'){
+  document.getElementById('fightlist').innerHTML=head+rows.map(rowHtml).join('')+'</tbody></table>';
+  return;}
+ var groups={},order=[];
+ rows.forEach(function(r){var k=group=='target'?(r.m.target||'Fight'):
+   group=='category'?metaCat(r.m):
+   (r.m.started?new Date(r.m.started*1000).toLocaleDateString():'Unknown date');
+  if(!groups[k]){groups[k]=[];order.push(k);}groups[k].push(r);});
+ document.getElementById('fightlist').innerHTML=order.map(function(k){
+  return '<h4>'+esc(k)+' ('+groups[k].length+')</h4>'+head+
+   groups[k].map(rowHtml).join('')+'</tbody></table>';}).join('');
+}
+document.getElementById('cattabs').addEventListener('click',function(e){
+ var c=e.target.getAttribute&&e.target.getAttribute('data-cat');
+ if(!c)return;curCat=c;buildCatTabs();renderFightList();});
+['fightsearch','fightplayer','fightsort','fightgroup','showtrash'].forEach(function(id){
+ document.getElementById(id).addEventListener('input',renderFightList);
+ document.getElementById(id).addEventListener('change',renderFightList);});
 function loadFightList(){
  var st=document.getElementById('fightstatus');
  st.textContent='Loading uploaded fights…';
@@ -311,18 +390,8 @@ function loadFightList(){
    document.getElementById('fightlist').innerHTML='';
    return;
   }
-  st.textContent=data.fights.length+' uploaded fight(s), newest first.';
-  var h='<table><thead><tr><th>When</th><th>Target</th><th>Kill</th>'+
-   '<th>Total DPS</th><th>Uploaded by</th><th></th></tr></thead><tbody>';
-  data.fights.forEach(function(m,i){
-   h+='<tr><td>'+esc(fightWhen(m))+'</td><td>'+esc(m.target||'Fight')+
-    '</td><td>'+fmtT(m.duration||0)+'</td><td class="dps">'+
-    (m.total_dps||'')+'</td><td>'+esc(m.player||'')+
-    '</td><td><button data-view="'+i+'">View</button> '+
-    '<button data-cmp="'+i+'">Compare</button></td></tr>';
-  });
-  document.getElementById('fightlist').innerHTML=h+'</tbody></table>';
   window._fightMetas=data.fights;
+  buildCatTabs(); buildPlayerFilter(); renderFightList();
  }).catch(function(e){st.textContent=e.message;});
 }
 function fetchFight(m){

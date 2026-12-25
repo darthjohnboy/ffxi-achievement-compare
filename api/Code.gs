@@ -312,6 +312,8 @@ function doPost(e) {
       var duration = Number(fight.duration) || 0;
       var meta = {
         player: player, target: target, duration: duration,
+        category: String(fight.category || 'Other/EP').slice(0, 40),
+        zone: String(fight.zone || '').slice(0, 60),
         started: started, uploaded_at: new Date().toISOString(),
         total_dps: duration > 0 ? Math.round(total / duration) : 0
       };
