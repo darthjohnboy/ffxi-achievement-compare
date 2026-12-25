@@ -38,8 +38,17 @@ a{color:#7ec8f7}
 <p><a href="index.html">&larr; Checklist Comparison</a></p>
 <header class="charts-head">
 <h1 id="title">BattleCoach Charts</h1>
-<div class="sub" id="subtitle">FFLogs-style party parse — upload a BattleCoach fight.json</div>
+<div class="sub" id="subtitle">FFLogs-style party parse — pick an uploaded fight or drop a fight.json</div>
 </header>
+
+<div class="drop" id="uploaded">
+<h3 style="margin-top:0">Uploaded fights</h3>
+<p class="note">Auto-uploaded from BattleCoach at fight end (<code>//coach upload auto on</code>).
+Pick one to view, or Compare against the fight currently shown.</p>
+<p><button id="refreshfights">Refresh list</button>
+<span class="note" id="fightstatus">Loading…</span></p>
+<div id="fightlist"></div>
+</div>
 
 <div class="drop" id="drop">
 <p>Drop <b>fight.json</b> here (from <code>Windower/addons/battlecoach/data/</code> after a fight, or <code>//coach graph</code>), or</p>
@@ -49,7 +58,7 @@ a{color:#7ec8f7}
 <details><summary>Paste JSON instead</summary>
 <textarea id="paste" placeholder='{"version":1,"target":"...","duration":...,"party":[...]}'></textarea>
 <p><button id="pastebtn">Render pasted JSON</button></p></details>
-<p class="note">Everything renders in your browser. Nothing is uploaded anywhere, no keys involved.</p>
+<p class="note">Manual drops render in your browser only. Auto-uploaded fights above come from the checklist receiver.</p>
 <p class="err" id="err"></p>
 </div>
 
@@ -240,9 +249,8 @@ document.getElementById('sample').onclick=function(){
    {at:97,kind:'spike',who:'Sidd',detail:'TP move from Locus Dire Bat',amt:2100},
    {at:151,kind:'death',who:'Sidd',detail:'killed by Locus Dire Bat',amt:0}]});
 };
-document.getElementById('cmpfile').onchange=function(){
- var file=this.files[0];if(!file||!F)return;
- file.text().then(function(t){try{var o=JSON.parse(t);
+function compareWith(o){
+ try{
   var tb=[];for(var s=0;s<o.duration;s++){var v=0;
    (o.party||[]).forEach(function(p){v+=(p.dealt_b||[])[s]||0;});tb.push(v);}
   CMP={data:o,total_b:tb};
@@ -258,8 +266,92 @@ document.getElementById('cmpfile').onchange=function(){
    h+='<tr><td>'+esc(p.name)+'</td><td>'+Math.round(a)+'</td><td>'+(c?Math.round(b):'-')+
     '</td><td>'+(c?Math.round(a-b):'-')+'</td></tr>';});
   document.getElementById('cmpout').innerHTML=h+'</table>';draw();
- }catch(e){document.getElementById('cmpout').innerHTML='<p class="err">'+esc(e.message)+'</p>';}});
+ }catch(e){document.getElementById('cmpout').innerHTML='<p class="err">'+esc(e.message)+'</p>';}
+}
+document.getElementById('cmpfile').onchange=function(){
+ var file=this.files[0];if(!file||!F)return;
+ file.text().then(function(t){compareWith(JSON.parse(t));});
 };
+
+/* Uploaded fights: same Apps Script receiver as the checklist page.
+   No CORS headers there, so JSONP (script tag + callback), same
+   pattern as app.js. Cold starts are slow: 40s timeout. */
+var API_URL='https://script.google.com/macros/s/AKfycbwgEpK90nzPaQQrJsY4dfiTFZsdidzV_l5orx8k08-E_I0KJCx1t2V-Cy17zJ4_CRvgEw/exec';
+var jsonpSeq=0;
+function jsonp(params){
+ return new Promise(function(resolve,reject){
+  var cb='bcCb'+(++jsonpSeq)+'_'+Date.now();
+  var script=document.createElement('script');
+  var timer=setTimeout(function(){cleanup();reject(new Error('receiver timed out (cold start?) - try Refresh'));},40000);
+  function cleanup(){clearTimeout(timer);try{delete window[cb];}catch(e){}
+   if(script.parentNode)script.parentNode.removeChild(script);}
+  window[cb]=function(data){cleanup();resolve(data);};
+  script.onerror=function(){cleanup();reject(new Error('receiver unreachable'));};
+  var qs=Object.keys(params).map(function(k){
+   return k+'='+encodeURIComponent(params[k]);}).join('&');
+  script.src=API_URL+'?'+qs+'&callback='+cb;
+  document.head.appendChild(script);
+ });
+}
+function fightWhen(m){
+ var d=m.started?new Date(m.started*1000):
+  (m.uploaded_at?new Date(m.uploaded_at):null);
+ return d?d.toLocaleString():'';
+}
+function loadFightList(){
+ var st=document.getElementById('fightstatus');
+ st.textContent='Loading uploaded fights…';
+ jsonp({fights:'1'}).then(function(data){
+  if(!data||!Array.isArray(data.fights)){
+   st.textContent='Receiver answered without a fight list - the updated Apps Script (BattleCoach fights) may not be deployed yet. Manual drop below still works.';
+   return;
+  }
+  if(!data.fights.length){
+   st.textContent='No uploaded fights yet. Finish a 45s+ fight with auto-upload on, then Refresh.';
+   document.getElementById('fightlist').innerHTML='';
+   return;
+  }
+  st.textContent=data.fights.length+' uploaded fight(s), newest first.';
+  var h='<table><thead><tr><th>When</th><th>Target</th><th>Kill</th>'+
+   '<th>Total DPS</th><th>Uploaded by</th><th></th></tr></thead><tbody>';
+  data.fights.forEach(function(m,i){
+   h+='<tr><td>'+esc(fightWhen(m))+'</td><td>'+esc(m.target||'Fight')+
+    '</td><td>'+fmtT(m.duration||0)+'</td><td class="dps">'+
+    (m.total_dps||'')+'</td><td>'+esc(m.player||'')+
+    '</td><td><button data-view="'+i+'">View</button> '+
+    '<button data-cmp="'+i+'">Compare</button></td></tr>';
+  });
+  document.getElementById('fightlist').innerHTML=h+'</tbody></table>';
+  window._fightMetas=data.fights;
+ }).catch(function(e){st.textContent=e.message;});
+}
+function fetchFight(m){
+ return jsonp({fight:m.id}).then(function(data){
+  if(!data||!data.fight)throw new Error('fight not found on receiver');
+  return data.fight;
+ });
+}
+document.getElementById('refreshfights').onclick=loadFightList;
+document.getElementById('fightlist').addEventListener('click',function(e){
+ var metas=window._fightMetas||[];
+ var vi=e.target.getAttribute&&e.target.getAttribute('data-view');
+ var ci=e.target.getAttribute&&e.target.getAttribute('data-cmp');
+ var st=document.getElementById('fightstatus');
+ if(vi!==null&&vi!==undefined&&metas[vi]){
+  st.textContent='Loading fight…';
+  fetchFight(metas[vi]).then(function(f){
+   load(f);st.textContent='Showing '+(f.target||'fight')+'.';
+   document.getElementById('report').scrollIntoView();
+  }).catch(function(err){st.textContent=err.message;});
+ }else if(ci!==null&&ci!==undefined&&metas[ci]){
+  if(!F){st.textContent='View a fight first, then Compare another against it.';return;}
+  st.textContent='Loading compare fight…';
+  fetchFight(metas[ci]).then(function(f){
+   compareWith(f);st.textContent='Compare loaded.';
+  }).catch(function(err){st.textContent=err.message;});
+ }
+});
+loadFightList();
 </script>
 </body>
 </html>
