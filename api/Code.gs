@@ -51,6 +51,10 @@
  *                            started,uploaded_at,total_dps}, ...]}
  *                            newest first (JSONP with &callback=)
  *   GET ?fight=<id>      -> {fight:{...}, meta:{...}}
+ *   POST {type:'battlecoach_delete', player, key, id}
+ *     Deletes (trashes) one fight. ONLY Darthjohnboy and Stoutheart
+ *     keys may delete, and only their own fights; every other
+ *     player is denied even for their own logs.
  *   Plain GET (no params) still returns the players JSON above.
  * First deploy of this version asks to authorize Drive access.
  */
@@ -275,6 +279,9 @@ function doPost(e) {
       return jsonOut({ok: false, error: 'bad or oversized body'});
     }
     var body = JSON.parse(raw);
+    if (body && body.type === 'battlecoach_delete') {
+      return deleteFight(body);
+    }
     if (!body || body.type !== 'battlecoach_fight') {
       return jsonOut({ok: false, error: 'unknown type'});
     }
@@ -394,5 +401,49 @@ function getFight(id) {
     return JSON.parse(file.getBlob().getDataAsString());
   } catch (err) {
     return {error: 'no such fight'};
+  }
+}
+
+// Only these two players may delete fights, and only their own.
+// Everyone else is denied even with a valid key for their own logs.
+var DELETE_ALLOWED = {Darthjohnboy: true, Stoutheart: true};
+
+function deleteFight(body) {
+  var player = String(body.player || '').trim();
+  if (!DELETE_ALLOWED[player]) {
+    return jsonOut({ok: false, error: 'delete not allowed for this player'});
+  }
+  var expectedKey = PropertiesService.getScriptProperties()
+    .getProperty('KEY_' + player);
+  if (!expectedKey || body.key !== expectedKey) {
+    return jsonOut({ok: false, error: 'key rejected'});
+  }
+  var id = String(body.id || '');
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) {
+    return jsonOut({ok: false, error: 'bad id'});
+  }
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var folder = fightFolder(false);
+    if (!folder) return jsonOut({ok: false, error: 'no such fight'});
+    var file;
+    try { file = DriveApp.getFileById(id); }
+    catch (err) { return jsonOut({ok: false, error: 'no such fight'}); }
+    // Only files actually in the fights folder, owned by the caller.
+    var parents = file.getParents(), inFolder = false;
+    while (parents.hasNext()) {
+      if (parents.next().getId() === folder.getId()) inFolder = true;
+    }
+    if (!inFolder) return jsonOut({ok: false, error: 'no such fight'});
+    var meta = {};
+    try { meta = JSON.parse(file.getDescription() || '{}'); } catch (e) {}
+    if (meta.player !== player) {
+      return jsonOut({ok: false, error: 'not your fight'});
+    }
+    file.setTrashed(true);
+    return jsonOut({ok: true, deleted: id});
+  } finally {
+    lock.releaseLock();
   }
 }

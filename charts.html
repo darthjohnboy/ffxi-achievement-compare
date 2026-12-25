@@ -57,7 +57,7 @@ a{color:#7ec8f7}
 <div class="drop" id="uploaded">
 <h3 style="margin-top:0">Uploaded fights</h3>
 <p class="note">Auto-uploaded important boss/arena fights from BattleCoach (EP/trash stays local unless <code>//coach upload</code> forces it; tag with <code>//coach category &lt;name&gt;</code>).
-Pick one to view, or Compare against the fight currently shown.</p>
+Pick one to view, or Compare against the fight currently shown. Delete is key-gated: only Darthjohnboy and Stoutheart can delete, and only their own fights.</p>
 <p><button id="refreshfights">Refresh list</button>
 <span class="note" id="fightstatus">Loading…</span></p>
 <div class="tabs" id="cattabs"></div>
@@ -432,7 +432,10 @@ function renderFightList(){
    '</td><td><strong>'+esc(tgt)+'</strong>'+(m.session?' <span class="dps">[SESSION]</span><br><span class="dps">kills '+(m.kills||0)+' \u00b7 '+(m.kills_per_hour||0)+' kills/hr</span> \u00b7 EP '+(m.ep||0)+' ('+(m.ep_per_hour||0)+'/hr) \u00b7 downtime '+(m.downtime_pct||0)+'%':'')+((m.zone&&!m.session)?'<br><span class="note">'+esc(m.zone)+'</span>':'')+
    '</td><td>'+fmtT(m.duration||0)+'</td><td class="dps">'+(m.total_dps||'')+
    '</td><td><button data-view="'+r.i+
-   '">View</button> <button data-cmp="'+r.i+'">Compare</button></td></tr>';}
+   '">View</button> <button data-cmp="'+r.i+'">Compare</button>'+
+   ((m.player=='Darthjohnboy'||m.player=='Stoutheart')?
+    ' <button data-del="'+r.i+'" style="color:#ff8a8a">Delete</button>':'')+
+   '</td></tr>';}
  var head='<table><thead><tr><th>Character / When</th><th>Category</th><th>Target</th>'+
   '<th>Kill/Session</th><th>Total DPS</th><th></th></tr></thead><tbody>';
  if(group=='none'){
@@ -477,12 +480,45 @@ function fetchFight(m){
  });
 }
 document.getElementById('refreshfights').onclick=loadFightList;
+/* Delete: key is prompted locally, kept in memory only for this page
+   load (never localStorage, never in a URL). Apps Script sends no
+   CORS headers, so the POST is no-cors/opaque; success is verified
+   by re-listing and checking the fight is gone. */
+var _delKey=null;
+function deleteFight(m){
+ var st=document.getElementById('fightstatus');
+ if(!confirm('Delete this fight?\n'+(m.player||'')+' - '+(m.target||'Fight')+
+   ' ('+fightWhen(m)+')\nIt goes to Drive trash.'))return;
+ if(!_delKey){
+  _delKey=prompt('Player key for '+m.player+' (kept in memory only, this page load):');
+  if(!_delKey)return;
+ }
+ st.textContent='Deleting...';
+ fetch(API_URL,{method:'POST',mode:'no-cors',
+  headers:{'Content-Type':'text/plain'},
+  body:JSON.stringify({type:'battlecoach_delete',player:m.player,
+   key:_delKey,id:m.id})})
+ .then(function(){
+  return new Promise(function(r){setTimeout(r,1500);});
+ }).then(function(){return jsonp({fights:'1'});})
+ .then(function(data){
+  var gone=data&&Array.isArray(data.fights)&&
+   !data.fights.some(function(f){return f.id==m.id;});
+  if(gone){st.textContent='Deleted '+(m.target||'fight')+'.';}
+  else{_delKey=null;
+   st.textContent='Delete failed - wrong key, or not allowed. Key cleared, try again.';}
+  loadFightList();
+ }).catch(function(e){st.textContent='Delete failed: '+e.message;});
+}
 document.getElementById('fightlist').addEventListener('click',function(e){
  var metas=window._fightMetas||[];
  var vi=e.target.getAttribute&&e.target.getAttribute('data-view');
  var ci=e.target.getAttribute&&e.target.getAttribute('data-cmp');
+ var di=e.target.getAttribute&&e.target.getAttribute('data-del');
  var st=document.getElementById('fightstatus');
- if(vi!==null&&vi!==undefined&&metas[vi]){
+ if(di!==null&&di!==undefined&&metas[di]){
+  deleteFight(metas[di]);
+ }else if(vi!==null&&vi!==undefined&&metas[vi]){
   st.textContent='Loading fight…';
   fetchFight(metas[vi]).then(function(f){
    load(f);st.textContent='Showing '+(f.target||'fight')+'.';
