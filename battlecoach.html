@@ -72,7 +72,7 @@ footer{max-width:1280px;margin:auto;padding:10px 20px 34px;color:#7c8da0;font-si
 <nav class="main" id="nav">
 <button data-view="rankings" class="on">Rankings</button>
 <button data-view="characters">Characters</button>
-<button data-view="fight">Fight Report</button>
+<button data-view="fight">View Fight</button>
 <button data-view="beta">Join Beta</button>
 <button data-view="about">About / Privacy</button>
 </nav>
@@ -114,7 +114,7 @@ footer{max-width:1280px;margin:auto;padding:10px 20px 34px;color:#7c8da0;font-si
 </section>
 
 <section class="view" id="view-fight">
-<h1 id="fightTitle">Fight Report</h1>
+<h1 id="fightTitle">View Fight</h1>
 <p class="sub" id="fightSub">Pick a fight from Rankings or a character page.</p>
 <div id="fightBody"><div class="panel"><p class="note">No fight selected yet.</p></div></div>
 </section>
@@ -306,7 +306,7 @@ function renderBoard(){
    '<td class="num dps">'+fmtN(m.total_dps)+'</td>'+
    '<td class="num hide">'+fmtT(m.duration)+'</td>'+
    '<td class="hide note">'+esc(when(m))+'</td>'+
-   '<td><button class="btn ghost" data-fight="'+r.i+'">Report</button></td></tr>';}).join('');
+   '<td><button class="btn ghost" data-fight="'+r.i+'">View</button></td></tr>';}).join('');
  document.getElementById('board').innerHTML=h+'</tbody></table>';}
 ['fServer','fCategory','fJob','fPlayer','fSearch','fMetric'].forEach(function(id){
  document.getElementById(id).addEventListener('input',renderBoard);
@@ -352,14 +352,14 @@ function renderCharPage(name,jobFilter){
    return '<tr><td>'+esc(c)+'</td><td><strong>'+esc(r.m.target||'Fight')+'</strong></td>'+
     '<td class="job">'+esc(jobLabel(r.m)||'—')+'</td><td class="num dps">'+fmtN(r.m.total_dps)+'</td>'+
     '<td class="num">'+fmtT(r.m.duration)+'</td>'+
-    '<td><button class="btn ghost" data-fight="'+r.i+'">Report</button></td></tr>';}).join('')+
+    '<td><button class="btn ghost" data-fight="'+r.i+'">View</button></td></tr>';}).join('')+
   '</tbody></table><h3 style="margin-top:18px">Fights'+(jobFilter?' as '+esc(jobFilter):'')+'</h3>'+
   '<table><thead><tr><th>Target</th><th>Category</th><th>Job</th><th class="num">Total DPS</th><th class="num">Kill</th><th>When</th><th></th></tr></thead><tbody>'+
   shown.map(function(r){return '<tr><td><strong>'+esc(r.m.target||'Fight')+'</strong></td>'+
    '<td>'+esc(metaCat(r.m))+'</td><td class="job">'+esc(jobLabel(r.m)||'—')+'</td>'+
    '<td class="num dps">'+fmtN(r.m.total_dps)+'</td><td class="num">'+fmtT(r.m.duration)+'</td>'+
    '<td class="note">'+esc(when(r.m))+'</td>'+
-   '<td><button class="btn ghost" data-fight="'+r.i+'">Report</button></td></tr>';}).join('')+
+   '<td><button class="btn ghost" data-fight="'+r.i+'">View</button></td></tr>';}).join('')+
   '</tbody></table></div>';
  document.getElementById('charPage').innerHTML=h;
  document.getElementById('charJob').addEventListener('change',function(){
@@ -375,7 +375,7 @@ var curFight=null, shownLines={};
 function openFight(i){
  var m=metas[i];if(!m)return;
  show('fight');
- document.getElementById('fightTitle').textContent=m.target||'Fight Report';
+ document.getElementById('fightTitle').textContent=m.target||'View Fight';
  document.getElementById('fightSub').textContent=metaCat(m)+' · '+(m.zone?m.zone+' · ':'')+
   'uploaded by '+(m.player||'Unknown')+(jobLabel(m)?' ('+jobLabel(m)+')':'')+' · '+when(m)+
   ' · kill '+fmtT(m.duration)+' · total '+fmtN(m.total_dps)+' DPS';
