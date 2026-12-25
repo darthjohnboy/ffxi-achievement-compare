@@ -420,13 +420,31 @@ function renderFight(F,m){
    '<td class="num hide">'+fmtN(r.taken)+'</td><td class="num hide">'+fmtN(r.healed)+'</td>'+
    '<td class="num hide">'+r.deaths+'</td></tr>';}).join('')+
   '</tbody></table><p class="note">Full tabs (buffs, WS efficiency, death recap, compare best kill) on the <a href="charts.html">charts page</a>.</p></div>';
- var tl=F.timeline||F.events||[];
- if(tl.length)h+='<div class="panel"><h2>Timeline</h2><table><thead><tr><th>Time</th><th>Event</th></tr></thead><tbody>'+
-  tl.slice(0,200).map(function(ev){
-   var t=ev.t!=null?ev.t:(ev.time!=null?ev.time:'');
-   var txt=ev.text||ev.msg||ev.event||JSON.stringify(ev);
-   return '<tr><td class="note">'+(t===''?'':fmtT(t))+'</td><td>'+esc(txt)+'</td></tr>';}).join('')+
-  '</tbody></table></div>';
+ var tl=(F.events&&F.events.length?F.events:(F.timeline||[])).slice()
+  .sort(function(a,b){return ((a&&a.at)||0)-((b&&b.at)||0);});
+ if(tl.length){
+  var KIND={ws:'Weapon Skill',mechanic:'Mechanic',death:'Death',spike:'Damage spike',
+   dispel:'Dispel',silence:'Silence',stun:'Stun',phase:'Phase',buff:'Buff',
+   debuff:'Debuff',hate:'Hate',heal:'Heal',cast:'Cast',ready:'Readies'};
+  h+='<div class="panel"><h2>Timeline</h2><table><thead><tr><th>Time</th><th>Event</th>'+
+   '<th class="num">Amount</th></tr></thead><tbody>'+
+   tl.slice(0,200).map(function(ev){
+    if(typeof ev=='string')return '<tr><td class="note"></td><td>'+esc(ev)+'</td><td></td></tr>';
+    ev=ev||{};
+    var t=ev.at!=null?ev.at:(ev.t!=null?ev.t:(ev.time!=null?ev.time:null));
+    var kind=KIND[ev.kind]||(ev.kind?String(ev.kind).replace(/_/g,' ')
+     .replace(/\b\w/g,function(c){return c.toUpperCase();}):'');
+    var txt=ev.text||ev.msg||ev.event||'';
+    if(!txt){
+     var parts=[];
+     if(ev.who)parts.push(ev.who);
+     if(ev.detail)parts.push(ev.detail);
+     txt=parts.join(' — ');
+     if(kind)txt=txt?kind+': '+txt:kind;}
+    var amt=ev.amt!=null?ev.amt:(ev.amount!=null?ev.amount:null);
+    return '<tr><td class="note">'+(t==null?'':fmtT(t))+'</td><td>'+esc(txt)+'</td>'+
+     '<td class="num">'+(amt?fmtN(amt):'—')+'</td></tr>';}).join('')+
+   '</tbody></table></div>';}
  document.getElementById('fightBody').innerHTML=h;
  drawGraph(F,rows);}
 function rolling(buckets,dur){
