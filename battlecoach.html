@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BattleCoach — FFXI Fight Logs (Closed Beta)</title>
+<meta name="description" content="FFLogs-style fight logs for Final Fantasy XI: rankings, character pages and fight reports from the BattleCoach Windower addon. Closed beta.">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0a0d12;color:#dde3ea;font-family:'Segoe UI',Arial,sans-serif}
+a{color:#7ec8f7}
+header.top{background:#0d2133;border-bottom:1px solid #1d3a52;padding:14px 20px}
+header.top .wrap{max-width:1280px;margin:auto;display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+.logo{font-size:26px;font-weight:700;color:#fff}
+.logo span{color:#7ee787}
+.tag{color:#9fb3c8;font-style:italic}
+.beta{background:#5a3b00;color:#ffd479;border:1px solid #a97b12;border-radius:3px;padding:2px 8px;font-size:12px;font-weight:700;letter-spacing:.08em}
+nav.main{margin-left:auto;display:flex;flex-wrap:wrap;gap:4px}
+nav.main button{background:none;border:0;color:#9fb3c8;padding:9px 14px;cursor:pointer;font-size:15px;border-bottom:2px solid transparent}
+nav.main button:hover{color:#fff}
+nav.main button.on{color:#fff;border-bottom-color:#7ec8f7}
+main{max-width:1280px;margin:auto;padding:20px}
+.view{display:none}.view.on{display:block}
+h1{color:#fff;margin:6px 0 4px;font-size:32px}
+h2{color:#fff;margin:0 0 4px;font-size:20px}
+.sub{color:#93a5b8;margin:0 0 14px}
+.panel{background:#10151d;border:1px solid #232d3a;border-radius:6px;padding:16px;margin:14px 0}
+.filters{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+.filters label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#93a5b8;text-transform:uppercase;letter-spacing:.05em}
+select,input[type=search],input[type=text],input[type=email]{background:#161c26;color:#dde3ea;border:1px solid #334154;border-radius:4px;padding:8px;font-size:14px}
+button.btn{background:#173a56;color:#fff;border:1px solid #2c5a82;border-radius:4px;padding:8px 14px;cursor:pointer;font-size:14px}
+button.btn:hover{background:#1e4a6e}
+button.btn.ghost{background:#161c26;color:#dde3ea;border-color:#334154}
+table{width:100%;border-collapse:collapse;font-size:14px;background:#0d1117}
+th{color:#c7d2df;text-align:left;padding:8px;background:#161d28;border:1px solid #232d3a}
+td{padding:7px 8px;border:1px solid #1d2634;vertical-align:top}
+tr:hover td{background:#121926}
+.num{text-align:right}.dps{color:#b7e07a;font-weight:600}
+.note{color:#93a5b8}.err{color:#ff8a8a}.ok{color:#7ee787}
+.parse{font-weight:700;text-align:center}
+.job{color:#7ec8f7;font-weight:600;white-space:nowrap}
+.charlink{cursor:pointer;color:#fff;font-weight:700;text-decoration:none}
+.charlink:hover{text-decoration:underline}
+.catgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
+.catcard{background:#10151d;border:1px solid #232d3a;border-radius:6px;padding:14px;cursor:pointer;text-align:left;color:#dde3ea;font-size:15px}
+.catcard:hover{border-color:#7ec8f7}
+.catcard b{display:block;color:#fff;margin-bottom:4px}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.step{background:#10151d;border:1px solid #232d3a;border-radius:6px;padding:16px}
+.step .n{width:28px;height:28px;border-radius:50%;background:#173a56;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;margin-bottom:8px}
+pre{background:#0d1117;border:1px solid #232d3a;border-radius:4px;padding:12px;overflow:auto;font-size:13px}
+form.beta{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+form.beta label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:#93a5b8}
+#graphwrap{position:relative;background:#10151d;border:1px solid #232d3a;padding:10px}
+canvas{width:100%;height:320px;display:block;cursor:crosshair}
+#tooltip{position:absolute;display:none;pointer-events:none;background:rgba(10,13,18,.95);border:1px solid #445; padding:8px 10px;font-size:13px;z-index:5;min-width:140px}
+#tooltip .tt-time{color:#e8d44d;margin-bottom:3px}
+#tooltip .tt-row{display:flex;justify-content:space-between;gap:16px}
+.legend{font-size:12px;text-align:center;margin:4px 0 8px}
+.legend span{margin:0 9px;white-space:nowrap;cursor:pointer}
+.legend .dash{display:inline-block;width:14px;height:2px;vertical-align:middle;margin-right:5px}
+footer{max-width:1280px;margin:auto;padding:10px 20px 34px;color:#7c8da0;font-size:13px}
+@media(max-width:720px){.hide{display:none}h1{font-size:24px}}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+<div>
+<div class="logo">Battle<span>Coach</span> <span class="beta">CLOSED BETA</span></div>
+<div class="tag">because right now, Mr might be better than you</div>
+</div>
+<nav class="main" id="nav">
+<button data-view="rankings" class="on">Rankings</button>
+<button data-view="characters">Characters</button>
+<button data-view="fight">Fight Report</button>
+<button data-view="beta">Join Beta</button>
+<button data-view="about">About / Privacy</button>
+</nav>
+</div></header>
+<main>
+
+<section class="view on" id="view-rankings">
+<h1>Rankings</h1>
+<p class="sub">Uploaded BattleCoach fights, ranked. Public viewing, invite-only uploading while in closed beta.</p>
+<div class="panel filters">
+<label>Server<select id="fServer"></select></label>
+<label>Content<select id="fCategory"></select></label>
+<label>Job<select id="fJob"><option value="">All jobs</option></select></label>
+<label>Player<select id="fPlayer"><option value="">All players</option></select></label>
+<label>Search<input id="fSearch" type="search" placeholder="target / zone / player"></label>
+<label>Rank by<select id="fMetric">
+<option value="dps">Total DPS</option>
+<option value="kill">Fastest kill</option>
+<option value="new">Newest</option>
+</select></label>
+<button class="btn ghost" id="refreshBtn" type="button">Refresh</button>
+<button class="btn ghost" id="sampleBtn" type="button">View sample data</button>
+<span class="note" id="dataStatus">Loading uploaded fights…</span>
+</div>
+<div class="panel">
+<h2 id="boardTitle">All content</h2>
+<p class="sub" id="boardSub"></p>
+<div id="board"></div>
+</div>
+<h2 style="margin:22px 0 10px">Browse by category</h2>
+<div class="catgrid" id="catgrid"></div>
+</section>
+
+<section class="view" id="view-characters">
+<h1>Characters</h1>
+<p class="sub">Everyone with uploaded fights in the beta. Click a character for their page — fights sort by the job they played.</p>
+<div class="panel" id="charList"></div>
+<div id="charPage"></div>
+</section>
+
+<section class="view" id="view-fight">
+<h1 id="fightTitle">Fight Report</h1>
+<p class="sub" id="fightSub">Pick a fight from Rankings or a character page.</p>
+<div id="fightBody"><div class="panel"><p class="note">No fight selected yet.</p></div></div>
+</section>
+
+<section class="view" id="view-beta">
+<h1>Join the closed beta</h1>
+<p class="sub">Uploading is invite-only for now: keys are issued manually so the log list stays clean while we shake out bugs. Viewing is public.</p>
+<div class="steps">
+<div class="step"><div class="n">1</div><h3>Request a key</h3><p class="note">Fill in your character + server below and send the request. Keys are handed out manually during beta.</p></div>
+<div class="step"><div class="n">2</div><h3>Install BattleCoach</h3><p class="note">Grab the addon from <a href="https://github.com/darthjohnboy/battlecoach" target="_blank" rel="noopener">GitHub</a> into <code>Windower/addons/battlecoach/</code>. It auto-updates.</p></div>
+<div class="step"><div class="n">3</div><h3>Drop in your config</h3><p class="note">Download the config template below, paste your key in, save as <code>data/upload_config.json</code>.</p></div>
+<div class="step"><div class="n">4</div><h3>Just play</h3><p class="note">Boss/arena fights and Exemplar sessions auto-upload. EP trash stays local. <code>//coach upload</code> forces any fight.</p></div>
+</div>
+<div class="panel">
+<h2>Request a beta key</h2>
+<p class="sub">This form builds your request text — send it to Darthjohnboy in game / Discord / FFXIAH. No account, no password, nothing is stored by this page.</p>
+<form class="beta" id="betaForm">
+<label>Character name<input id="bName" type="text" required autocomplete="off" placeholder="Your character"></label>
+<label>Server<select id="bServer"></select></label>
+<label>Main job(s)<input id="bJobs" type="text" autocomplete="off" placeholder="DRG, SCH, COR…"></label>
+<label>Contact (Discord / FFXIAH)<input id="bContact" type="text" autocomplete="off" placeholder="how to reach you"></label>
+</form>
+<p style="margin-top:14px">
+<button class="btn" id="copyRequest" type="button">Copy request text</button>
+<button class="btn ghost" id="downloadConfig" type="button">Download config template</button>
+<span class="note" id="betaMsg"></span></p>
+<pre id="requestPreview"></pre>
+<p class="note">Config template contains a placeholder key (<code>PASTE-YOUR-KEY-HERE</code>) — replace it with the key you're issued. Never share your key; it only authorizes uploads as your character.</p>
+</div>
+</section>
+
+<section class="view" id="view-about">
+<h1>About / Privacy</h1>
+<div class="panel">
+<h2>What this is</h2>
+<p>BattleCoach is a Windower addon for Final Fantasy XI that logs your fights, coaches you live (dispel / silence / stun / hate callouts), and uploads important fights here as FFLogs-style reports: per-second DPS graphs, party damage tables, buff uptime, boss HP% and mechanic timelines, plus Exemplar session summaries.</p>
+<p>Categories: Ambuscade, Dynamis Divergence, Geas Fete, High Tier BF, Limbus, Master Trials, Odyssey, Omen, Sortie, Exemplar.</p>
+<h2>Built with AI, tested in game</h2>
+<p>BattleCoach and this site were built by Bruno, an AI assistant, at Darthjohnboy's direction — he doesn't claim to have coded it. Features are tested live in game before they're called done, and the addon code is public on <a href="https://github.com/darthjohnboy/battlecoach" target="_blank" rel="noopener">GitHub</a> for anyone to audit.</p>
+<h2>Privacy</h2>
+<ul>
+<li><b>Public by design:</b> uploaded fights show character names, jobs, party members, damage/healing numbers, buffs and timelines. Don't upload a fight you don't want public — <code>//coach upload auto off</code> stops auto-uploads.</li>
+<li><b>Upload keys</b> are per-character, issued manually in beta, and only authorize uploading (and, for admins, deleting) logs. They are checked server-side and never shown on this site.</li>
+<li><b>No accounts or tracking:</b> this page sets no cookies and runs no analytics. The beta request form stores nothing — it just builds text for you to send.</li>
+<li><b>Deletion:</b> during beta only Darthjohnboy and Stoutheart can delete logs, and only their own, from the <a href="charts.html">charts page</a>. Ask Darthjohnboy to remove a log that involves you.</li>
+<li><b>Retention:</b> uploaded fights are kept on the receiver (newest 200) until pruned; local copies on your PC auto-prune after 5 days once uploaded.</li>
+</ul>
+<h2>Not affiliated</h2>
+<p class="note">Fan-made tool. Not affiliated with Square Enix. FINAL FANTASY XI is a trademark of Square Enix Holdings Co., Ltd.</p>
+</div>
+</section>
+
+</main>
+<footer>BattleCoach closed beta · <a href="charts.html">Full charts / compare / delete</a> · <a href="index.html">Checklist Comparison</a> · because right now, Mr might be better than you</footer>
+
+<script>
+var API_URL='https://script.google.com/macros/s/AKfycbwgEpK90nzPaQQrJsY4dfiTFZsdidzV_l5orx8k08-E_I0KJCx1t2V-Cy17zJ4_CRvgEw/exec';
+var CATEGORIES=['Ambuscade','Dynamis Divergence','Geas Fete','High Tier BF','Limbus','Master Trials','Odyssey','Omen','Sortie','Exemplar','Other'];
+var SERVERS=['Quetzalcoatl','Asura','Bahamut','Bismarck','Carbuncle','Cerberus','Fenrir','Lakshmi','Leviathan','Odin','Phoenix','Ragnarok','Shiva','Siren','Sylph','Valefor'];
+var COLORS=['#e87fb1','#c2185b','#3f6fd8','#7cb342','#ab47bc','#90caf9','#26a69a','#fdd835','#ff7043','#8d6e63','#5c6bc0','#ec407a'];
+var metas=[], sampleMode=false, jsonpSeq=0;
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function fmtT(s){s=Math.round(s||0);var m=Math.floor(s/60);return m+':'+('0'+(s%60)).slice(-2);}
+function fmtN(v){return Math.round(v||0).toLocaleString('en-US');}
+function metaCat(m){var c=m.category||'Other';
+ var legacy={'Aeonics':'Geas Fete','HTMB':'High Tier BF','Domain':'Other','Other/EP':'Other'};
+ return legacy[c]||c;}
+function jobLabel(j){if(!j||!j.job)return '';
+ return j.job+(j.job_level||'')+(j.sub_job?'/'+j.sub_job+(j.sub_job_level||''):'');}
+function metaJobs(m){var out=[];if(m.job)out.push(m.job);
+ (m.party_jobs||[]).forEach(function(p){if(p.job&&out.indexOf(p.job)<0)out.push(p.job);});
+ return out;}
+function when(m){var d=m.started?new Date(m.started*1000):(m.uploaded_at?new Date(m.uploaded_at):null);
+ return d?d.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'})+' '+d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}):'';}
+function serverOf(m){return m.server||'Quetzalcoatl';}
+function jsonp(params){return new Promise(function(resolve,reject){
+ var cb='bcPub'+(++jsonpSeq)+'_'+Date.now();
+ var script=document.createElement('script');
+ var timer=setTimeout(function(){cleanup();reject(new Error('receiver timed out'));},40000);
+ function cleanup(){clearTimeout(timer);try{delete window[cb];}catch(e){}
+  if(script.parentNode)script.parentNode.removeChild(script);}
+ window[cb]=function(data){cleanup();resolve(data);};
+ script.onerror=function(){cleanup();reject(new Error('receiver unreachable'));};
+ script.src=API_URL+'?'+Object.keys(params).map(function(k){
+  return k+'='+encodeURIComponent(params[k]);}).join('&')+'&callback='+cb;
+ document.head.appendChild(script);});}
+function show(view){
+ document.querySelectorAll('.view').forEach(function(v){v.classList.toggle('on',v.id=='view-'+view);});
+ document.querySelectorAll('#nav button').forEach(function(b){b.classList.toggle('on',b.dataset.view==view);});
+ window.scrollTo(0,0);}
+document.getElementById('nav').addEventListener('click',function(e){
+ var b=e.target.closest('[data-view]');if(b)show(b.dataset.view);});
+
+/* ---------- sample fallback (labelled, only on demand / receiver down) ---------- */
+function sampleData(){
+ var now=Math.floor(Date.now()/1000), out=[], i=0;
+ function add(player,job,sub,cat,target,zone,dur,dps,extra){
+  var m={player:player,job:job,job_level:99,sub_job:sub,sub_job_level:59,
+   category:cat,target:target,zone:zone,duration:dur,total_dps:dps,
+   started:now-(++i)*86400,uploaded_at:new Date((now-i*86400)*1000).toISOString(),
+   id:'sample'+i,server:'Quetzalcoatl',
+   party_jobs:[{name:player,job:job,job_level:99,sub_job:sub,sub_job_level:59}]};
+  if(extra)Object.keys(extra).forEach(function(k){m[k]=extra[k];});
+  out.push(m);}
+ add('Darthjohnboy','SCH','RDM','Sortie','Aminon','Outer Ra\'Kaznar',252,18420);
+ add('Stoutheart','WAR','SAM','Sortie','Aminon','Outer Ra\'Kaznar',268,17980);
+ add('Sidd','GEO','RDM','Sortie','Aminon','Outer Ra\'Kaznar',291,16400);
+ add('Darthjohnboy','DRG','SAM','Odyssey','Kalunga','Sheol Gaol',198,22150);
+ add('Makenshi','SAM','WAR','Odyssey','Kalunga','Sheol Gaol',214,20890);
+ add('Snaffu','COR','DNC','Ambuscade','Ambuscade Vol.1','Mhaura',164,19320);
+ add('Darthjohnboy','COR','DNC','Ambuscade','Ambuscade Vol.1','Mhaura',171,18760);
+ add('Stoutheart','PLD','RUN','Omen','Ou','Reisenjima Henge',402,14210);
+ add('Darthjohnboy','BLU','NIN','Dynamis Divergence','Dynamis Divergence - San d\'Oria','Dynamis',1500,16940);
+ add('Karuktah','WHM','SCH','High Tier BF','Ark Angel TT','La\'Loff Amphitheatre',154,9870);
+ add('Darthjohnboy','DRG','SAM','Exemplar','Exemplar - King Ranperre\'s Tomb - Locus Dire Bat x142','King Ranperre\'s Tomb',1800,15480,
+  {session:true,kills:142,kills_per_hour:284,ep:71200,ep_per_hour:142400,downtime_pct:18});
+ add('Enz','MNK','WAR','Geas Fete','Albumen','Reisenjima',322,17110);
+ return out;}
+
+/* ---------- filters + rankings ---------- */
+function fillFilters(){
+ var srv=document.getElementById('fServer'), curS=srv.value;
+ srv.innerHTML='<option value="">All servers</option>'+SERVERS.map(function(s){
+  return '<option'+(s==curS?' selected':'')+'>'+esc(s)+'</option>';}).join('');
+ var cat=document.getElementById('fCategory'), curC=cat.value;
+ cat.innerHTML='<option value="">All content</option>'+CATEGORIES.map(function(c){
+  var n=metas.filter(function(m){return metaCat(m)==c;}).length;
+  return '<option value="'+esc(c)+'"'+(c==curC?' selected':'')+'>'+esc(c)+' ('+n+')</option>';}).join('');
+ var jobs={}, players={};
+ metas.forEach(function(m){metaJobs(m).forEach(function(j){jobs[j]=1;});
+  if(m.player)players[m.player]=1;});
+ var fj=document.getElementById('fJob'), curJ=fj.value;
+ fj.innerHTML='<option value="">All jobs</option>'+Object.keys(jobs).sort().map(function(j){
+  return '<option'+(j==curJ?' selected':'')+'>'+esc(j)+'</option>';}).join('');
+ var fp=document.getElementById('fPlayer'), curP=fp.value;
+ fp.innerHTML='<option value="">All players</option>'+Object.keys(players).sort().map(function(p){
+  return '<option'+(p==curP?' selected':'')+'>'+esc(p)+'</option>';}).join('');
+ document.getElementById('catgrid').innerHTML=CATEGORIES.map(function(c){
+  var n=metas.filter(function(m){return metaCat(m)==c;}).length;
+  var best=metas.filter(function(m){return metaCat(m)==c;})
+   .sort(function(a,b){return (b.total_dps||0)-(a.total_dps||0);})[0];
+  return '<button class="catcard" data-cat="'+esc(c)+'"><b>'+esc(c)+'</b>'+
+   n+' fight(s)'+(best?'<br><span class="note">Top: '+esc(best.player||'')+' · '+fmtN(best.total_dps)+' DPS</span>':'')+'</button>';}).join('');
+}
+function filtered(){
+ var srv=document.getElementById('fServer').value;
+ var cat=document.getElementById('fCategory').value;
+ var job=document.getElementById('fJob').value;
+ var player=document.getElementById('fPlayer').value;
+ var q=(document.getElementById('fSearch').value||'').toLowerCase();
+ return metas.map(function(m,i){return{m:m,i:i};}).filter(function(r){
+  if(srv&&serverOf(r.m)!=srv)return false;
+  if(cat&&metaCat(r.m)!=cat)return false;
+  if(job&&metaJobs(r.m).indexOf(job)<0)return false;
+  if(player&&r.m.player!=player)return false;
+  if(q&&((r.m.target||'')+' '+(r.m.zone||'')+' '+(r.m.player||'')+' '+metaCat(r.m)).toLowerCase().indexOf(q)<0)return false;
+  return true;});}
+function parseColor(p){return p>=95?'#e87fb1':p>=75?'#ff8000':p>=50?'#a335ee':p>=25?'#0070dd':'#1eff00';}
+function renderBoard(){
+ var metric=document.getElementById('fMetric').value;
+ var cat=document.getElementById('fCategory').value;
+ var rows=filtered();
+ rows.sort(function(a,b){
+  if(metric=='kill')return (a.m.duration||0)-(b.m.duration||0);
+  if(metric=='new')return String(b.m.uploaded_at||'').localeCompare(String(a.m.uploaded_at||''));
+  return (b.m.total_dps||0)-(a.m.total_dps||0);});
+ document.getElementById('boardTitle').textContent=cat||'All content';
+ document.getElementById('boardSub').textContent=rows.length+' fight(s) · ranked by '+
+  (metric=='kill'?'fastest kill':metric=='new'?'newest':'total DPS')+
+  (sampleMode?' · SAMPLE DATA (not real uploads)':' · live beta uploads');
+ if(!rows.length){document.getElementById('board').innerHTML=
+  '<p class="note">No fights match yet. Beta is young — check another category, or view sample data to see how rankings will look.</p>';return;}
+ var best=metric=='kill'?Math.min.apply(null,rows.map(function(r){return r.m.duration||1e9;}))
+  :Math.max.apply(null,rows.map(function(r){return r.m.total_dps||0;}));
+ var h='<table><thead><tr><th>#</th><th>Character</th><th>Job</th><th>Parse</th>'+
+  '<th>Target</th><th class="hide">Category</th><th class="num">Total DPS</th>'+
+  '<th class="num hide">Kill</th><th class="hide">When</th><th></th></tr></thead><tbody>';
+ h+=rows.map(function(r,idx){var m=r.m;
+  var pct=metric=='kill'?(m.duration?Math.round(best*100/m.duration):0)
+   :(best?Math.round((m.total_dps||0)*100/best):0);
+  return '<tr><td>'+(idx+1)+'</td>'+
+   '<td><a class="charlink" data-char="'+esc(m.player||'')+'">'+esc(m.player||'Unknown')+'</a>'+
+   '<br><span class="note">'+esc(serverOf(m))+'</span></td>'+
+   '<td class="job">'+esc(jobLabel(m)||'—')+'</td>'+
+   '<td class="parse" style="color:'+parseColor(pct)+'">'+pct+'</td>'+
+   '<td><strong>'+esc(m.target||'Fight')+'</strong>'+(m.session?' <span class="dps">[SESSION]</span><br><span class="note">kills '+(m.kills||0)+' · '+(m.kills_per_hour||0)+'/hr · EP '+(m.ep_per_hour||0)+'/hr</span>':'')+
+   (m.zone?'<br><span class="note">'+esc(m.zone)+'</span>':'')+'</td>'+
+   '<td class="hide">'+esc(metaCat(m))+'</td>'+
+   '<td class="num dps">'+fmtN(m.total_dps)+'</td>'+
+   '<td class="num hide">'+fmtT(m.duration)+'</td>'+
+   '<td class="hide note">'+esc(when(m))+'</td>'+
+   '<td><button class="btn ghost" data-fight="'+r.i+'">Report</button></td></tr>';}).join('');
+ document.getElementById('board').innerHTML=h+'</tbody></table>';}
+['fServer','fCategory','fJob','fPlayer','fSearch','fMetric'].forEach(function(id){
+ document.getElementById(id).addEventListener('input',renderBoard);
+ document.getElementById(id).addEventListener('change',renderBoard);});
+document.getElementById('catgrid').addEventListener('click',function(e){
+ var b=e.target.closest('[data-cat]');if(!b)return;
+ document.getElementById('fCategory').value=b.dataset.cat;renderBoard();
+ window.scrollTo(0,0);});
+
+/* ---------- characters ---------- */
+function renderCharacters(){
+ var by={};
+ metas.forEach(function(m){if(!m.player)return;
+  var c=by[m.player]=by[m.player]||{name:m.player,fights:0,best:0,jobs:{},cats:{},server:serverOf(m)};
+  c.fights++;c.best=Math.max(c.best,m.total_dps||0);
+  metaJobs(m).forEach(function(j){c.jobs[j]=1;});c.cats[metaCat(m)]=1;});
+ var list=Object.keys(by).map(function(k){return by[k];})
+  .sort(function(a,b){return b.best-a.best;});
+ document.getElementById('charList').innerHTML=list.length?
+  '<table><thead><tr><th>Character</th><th>Server</th><th>Jobs</th><th class="num">Fights</th><th class="num">Best total DPS</th><th class="hide">Categories</th></tr></thead><tbody>'+
+  list.map(function(c){return '<tr><td><a class="charlink" data-char="'+esc(c.name)+'">'+esc(c.name)+'</a></td>'+
+   '<td>'+esc(c.server)+'</td><td class="job">'+esc(Object.keys(c.jobs).sort().join(' ')||'—')+'</td>'+
+   '<td class="num">'+c.fights+'</td><td class="num dps">'+fmtN(c.best)+'</td>'+
+   '<td class="hide note">'+esc(Object.keys(c.cats).join(', '))+'</td></tr>';}).join('')+'</tbody></table>'
+  :'<p class="note">No characters yet.</p>';}
+function renderCharPage(name,jobFilter){
+ var mine=metas.map(function(m,i){return{m:m,i:i};}).filter(function(r){return r.m.player==name;});
+ if(!mine.length){document.getElementById('charPage').innerHTML='';return;}
+ var jobs={};mine.forEach(function(r){metaJobs(r.m).forEach(function(j){jobs[j]=1;});});
+ var shown=mine.filter(function(r){return !jobFilter||metaJobs(r.m).indexOf(jobFilter)>=0;})
+  .sort(function(a,b){return String(b.m.uploaded_at||'').localeCompare(String(a.m.uploaded_at||''));});
+ var bestByCat={};
+ mine.forEach(function(r){var c=metaCat(r.m);
+  if(!bestByCat[c]||(r.m.total_dps||0)>(bestByCat[c].m.total_dps||0))bestByCat[c]=r;});
+ var h='<div class="panel"><h2>'+esc(name)+'</h2><p class="sub">'+esc(serverOf(mine[0].m))+
+  ' · '+mine.length+' uploaded fight(s)'+(sampleMode?' · SAMPLE DATA':'')+'</p>'+
+  '<p><label class="note">Job played <select id="charJob"><option value="">All jobs</option>'+
+  Object.keys(jobs).sort().map(function(j){
+   return '<option'+(j==jobFilter?' selected':'')+'>'+esc(j)+'</option>';}).join('')+
+  '</select></label></p>'+
+  '<h3>Best parse per category</h3><table><thead><tr><th>Category</th><th>Target</th><th>Job</th><th class="num">Total DPS</th><th class="num">Kill</th><th></th></tr></thead><tbody>'+
+  Object.keys(bestByCat).sort().map(function(c){var r=bestByCat[c];
+   return '<tr><td>'+esc(c)+'</td><td><strong>'+esc(r.m.target||'Fight')+'</strong></td>'+
+    '<td class="job">'+esc(jobLabel(r.m)||'—')+'</td><td class="num dps">'+fmtN(r.m.total_dps)+'</td>'+
+    '<td class="num">'+fmtT(r.m.duration)+'</td>'+
+    '<td><button class="btn ghost" data-fight="'+r.i+'">Report</button></td></tr>';}).join('')+
+  '</tbody></table><h3 style="margin-top:18px">Fights'+(jobFilter?' as '+esc(jobFilter):'')+'</h3>'+
+  '<table><thead><tr><th>Target</th><th>Category</th><th>Job</th><th class="num">Total DPS</th><th class="num">Kill</th><th>When</th><th></th></tr></thead><tbody>'+
+  shown.map(function(r){return '<tr><td><strong>'+esc(r.m.target||'Fight')+'</strong></td>'+
+   '<td>'+esc(metaCat(r.m))+'</td><td class="job">'+esc(jobLabel(r.m)||'—')+'</td>'+
+   '<td class="num dps">'+fmtN(r.m.total_dps)+'</td><td class="num">'+fmtT(r.m.duration)+'</td>'+
+   '<td class="note">'+esc(when(r.m))+'</td>'+
+   '<td><button class="btn ghost" data-fight="'+r.i+'">Report</button></td></tr>';}).join('')+
+  '</tbody></table></div>';
+ document.getElementById('charPage').innerHTML=h;
+ document.getElementById('charJob').addEventListener('change',function(){
+  renderCharPage(name,this.value);});}
+document.addEventListener('click',function(e){
+ var c=e.target.closest('[data-char]');
+ if(c){show('characters');renderCharPage(c.dataset.char,'');return;}
+ var f=e.target.closest('[data-fight]');
+ if(f)openFight(+f.dataset.fight);});
+
+/* ---------- fight report ---------- */
+var curFight=null, shownLines={};
+function openFight(i){
+ var m=metas[i];if(!m)return;
+ show('fight');
+ document.getElementById('fightTitle').textContent=m.target||'Fight Report';
+ document.getElementById('fightSub').textContent=metaCat(m)+' · '+(m.zone?m.zone+' · ':'')+
+  'uploaded by '+(m.player||'Unknown')+(jobLabel(m)?' ('+jobLabel(m)+')':'')+' · '+when(m)+
+  ' · kill '+fmtT(m.duration)+' · total '+fmtN(m.total_dps)+' DPS';
+ var body=document.getElementById('fightBody');
+ if(sampleMode||!m.id||String(m.id).indexOf('sample')==0){
+  body.innerHTML='<div class="panel"><p class="note">Sample entry — no real fight file behind it. '+
+   'Live uploads open the full graph, damage table and timeline here, and on the '+
+   '<a href="charts.html">charts page</a>.</p></div>';return;}
+ body.innerHTML='<div class="panel"><p class="note">Loading fight…</p></div>';
+ jsonp({fight:m.id}).then(function(data){
+  if(!data||!data.fight)throw new Error('fight not found on receiver');
+  renderFight(data.fight,m);
+ }).catch(function(err){
+  body.innerHTML='<div class="panel"><p class="err">'+esc(err.message)+
+   '</p><p class="note">Try the <a href="charts.html">charts page</a>.</p></div>';});}
+function renderFight(F,m){
+ curFight=F;shownLines={Total:true};
+ var dur=Math.max(1,F.duration||1);
+ var rows=(F.party||[]).map(function(p,idx){
+  return{name:p.name,job:p.job||((F.jobs||{})[p.name]||{}).job||'',
+   sub_job:p.sub_job||((F.jobs||{})[p.name]||{}).sub_job||'',
+   job_level:p.job_level||((F.jobs||{})[p.name]||{}).job_level||0,
+   sub_job_level:p.sub_job_level||((F.jobs||{})[p.name]||{}).sub_job_level||0,
+   amount:p.dealt||0,taken:p.taken||0,healed:p.healed||0,deaths:p.deaths||0,
+   active:p.active_secs||0,buckets:p.dealt_b||[],color:COLORS[idx%COLORS.length]};})
+  .sort(function(a,b){return b.amount-a.amount;});
+ rows.forEach(function(r,i){r.color=COLORS[i%COLORS.length];shownLines[r.name]=i<6;});
+ var total=rows.reduce(function(s,r){return s+r.amount;},0);
+ var h='<div class="panel"><h2>Damage per second</h2>'+
+  '<p class="sub">10s rolling DPS · hover for per-second values · click legend to toggle</p>'+
+  '<div id="graphwrap"><div class="legend" id="legend"></div>'+
+  '<canvas id="cv" width="1200" height="320"></canvas><div id="tooltip"></div></div></div>';
+ h+='<div class="panel"><h2>Damage done</h2><table><thead><tr><th>Character</th><th>Job</th>'+
+  '<th class="num">Amount</th><th class="num">%</th><th class="num">DPS</th>'+
+  '<th class="num hide">Active</th><th class="num hide">Taken</th><th class="num hide">Healing</th>'+
+  '<th class="num hide">Deaths</th></tr></thead><tbody>'+
+  rows.map(function(r){return '<tr><td style="color:'+r.color+'"><strong>'+esc(r.name)+'</strong></td>'+
+   '<td class="job">'+esc(jobLabel(r)||'—')+'</td><td class="num">'+fmtN(r.amount)+'</td>'+
+   '<td class="num">'+(total?(r.amount*100/total).toFixed(1):'0')+'%</td>'+
+   '<td class="num dps">'+fmtN(r.amount/dur)+'</td>'+
+   '<td class="num hide">'+Math.min(100,Math.round(r.active*100/dur))+'%</td>'+
+   '<td class="num hide">'+fmtN(r.taken)+'</td><td class="num hide">'+fmtN(r.healed)+'</td>'+
+   '<td class="num hide">'+r.deaths+'</td></tr>';}).join('')+
+  '</tbody></table><p class="note">Full tabs (buffs, WS efficiency, death recap, compare best kill) on the <a href="charts.html">charts page</a>.</p></div>';
+ var tl=F.timeline||F.events||[];
+ if(tl.length)h+='<div class="panel"><h2>Timeline</h2><table><thead><tr><th>Time</th><th>Event</th></tr></thead><tbody>'+
+  tl.slice(0,200).map(function(ev){
+   var t=ev.t!=null?ev.t:(ev.time!=null?ev.time:'');
+   var txt=ev.text||ev.msg||ev.event||JSON.stringify(ev);
+   return '<tr><td class="note">'+(t===''?'':fmtT(t))+'</td><td>'+esc(txt)+'</td></tr>';}).join('')+
+  '</tbody></table></div>';
+ document.getElementById('fightBody').innerHTML=h;
+ drawGraph(F,rows);}
+function rolling(buckets,dur){
+ var out=[],sum=0;
+ for(var s=0;s<dur;s++){sum+=buckets[s]||0;
+  if(s>=10)sum-=buckets[s-10]||0;
+  out.push(sum/Math.min(10,s+1));}
+ return out;}
+function drawGraph(F,rows){
+ var dur=Math.max(1,Math.round(F.duration||1));
+ var series=[{name:'Total',color:'#4da3ff',data:rolling(
+  rows.reduce(function(acc,r){r.buckets.forEach(function(v,s){acc[s]=(acc[s]||0)+v;});return acc;},[]),dur)}]
+  .concat(rows.map(function(r){return{name:r.name,color:r.color,data:rolling(r.buckets,dur)};}));
+ var legend=document.getElementById('legend');
+ legend.innerHTML=series.map(function(s){
+  return '<span data-line="'+esc(s.name)+'" style="color:'+(shownLines[s.name]?s.color:'#666')+'">'+
+   '<span class="dash" style="background:'+s.color+'"></span>'+esc(s.name)+'</span>';}).join('');
+ legend.onclick=function(e){var el=e.target.closest('[data-line]');if(!el)return;
+  shownLines[el.dataset.line]=!shownLines[el.dataset.line];drawGraph(F,rows);};
+ var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+ var W=cv.width,H=cv.height,padL=56,padR=14,padT=12,padB=26;
+ var max=1;series.forEach(function(s){if(shownLines[s.name])
+  s.data.forEach(function(v){if(v>max)max=v;});});
+ function X(s){return padL+(W-padL-padR)*(dur<=1?0:s/(dur-1));}
+ function Y(v){return padT+(H-padT-padB)*(1-v/max);}
+ ctx.clearRect(0,0,W,H);
+ ctx.strokeStyle='#232d3a';ctx.fillStyle='#93a5b8';ctx.font='12px Segoe UI';
+ for(var g=0;g<=4;g++){var v=max*g/4,y=Y(v);
+  ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(W-padR,y);ctx.stroke();
+  ctx.fillText(fmtN(v),6,y+4);}
+ for(var t=0;t<=dur;t+=Math.max(10,Math.round(dur/6/10)*10))
+  ctx.fillText(fmtT(t),X(t)-12,H-8);
+ series.forEach(function(s){if(!shownLines[s.name])return;
+  ctx.strokeStyle=s.color;ctx.lineWidth=s.name=='Total'?2.4:1.6;ctx.beginPath();
+  s.data.forEach(function(v,i){if(i==0)ctx.moveTo(X(i),Y(v));else ctx.lineTo(X(i),Y(v));});
+  ctx.stroke();});
+ var tip=document.getElementById('tooltip');
+ cv.onmousemove=function(e){
+  var rect=cv.getBoundingClientRect();
+  var x=(e.clientX-rect.left)*W/rect.width;
+  var s=Math.max(0,Math.min(dur-1,Math.round((x-padL)/(W-padL-padR)*(dur-1))));
+  var lines=series.filter(function(sr){return shownLines[sr.name];})
+   .map(function(sr){return{name:sr.name,color:sr.color,v:sr.data[s]||0};})
+   .sort(function(a,b){return b.v-a.v;});
+  tip.innerHTML='<div class="tt-time">'+fmtT(s)+'</div>'+lines.map(function(l){
+   return '<div class="tt-row"><span style="color:'+l.color+'">'+esc(l.name)+
+    '</span><span>'+fmtN(l.v)+' DPS</span></div>';}).join('');
+  tip.style.display='block';
+  tip.style.left=Math.min(rect.width-170,(e.clientX-rect.left)+16)+'px';
+  tip.style.top=((e.clientY-rect.top)+12)+'px';};
+ cv.onmouseleave=function(){tip.style.display='none';};}
+
+/* ---------- beta request + config ---------- */
+var bServer=document.getElementById('bServer');
+bServer.innerHTML=SERVERS.map(function(s){return '<option>'+esc(s)+'</option>';}).join('');
+function requestText(){
+ var name=document.getElementById('bName').value.trim()||'(character)';
+ return 'BattleCoach closed beta key request\nCharacter: '+name+
+  '\nServer: '+bServer.value+
+  '\nMain job(s): '+(document.getElementById('bJobs').value.trim()||'-')+
+  '\nContact: '+(document.getElementById('bContact').value.trim()||'-');}
+function refreshPreview(){document.getElementById('requestPreview').textContent=requestText();}
+['bName','bJobs','bContact'].forEach(function(id){
+ document.getElementById(id).addEventListener('input',refreshPreview);});
+bServer.addEventListener('change',refreshPreview);refreshPreview();
+document.getElementById('copyRequest').onclick=function(){
+ var msg=document.getElementById('betaMsg');
+ if(navigator.clipboard&&navigator.clipboard.writeText)
+  navigator.clipboard.writeText(requestText()).then(function(){
+   msg.textContent='Copied — send it to Darthjohnboy.';},
+   function(){msg.textContent='Copy failed — select the text below manually.';});
+ else msg.textContent='Select the text below and copy it manually.';};
+document.getElementById('downloadConfig').onclick=function(){
+ var name=document.getElementById('bName').value.trim()||'YourCharacter';
+ var cfg={key:'PASTE-YOUR-KEY-HERE',player:name,url:API_URL,xichecklist_config:''};
+ var blob=new Blob([JSON.stringify(cfg,null,2)+'\n'],{type:'application/json'});
+ var a=document.createElement('a');a.href=URL.createObjectURL(blob);
+ a.download='upload_config.json';document.body.appendChild(a);a.click();
+ setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},500);
+ document.getElementById('betaMsg').textContent=
+  'Config downloaded — paste your issued key in, save to addons/battlecoach/data/upload_config.json';};
+
+/* ---------- load ---------- */
+function applyData(list,sample,statusText){
+ metas=list;sampleMode=!!sample;
+ document.getElementById('dataStatus').textContent=statusText;
+ document.getElementById('sampleBtn').textContent=sample?'Back to live data':'View sample data';
+ fillFilters();renderBoard();renderCharacters();
+ document.getElementById('charPage').innerHTML='';}
+function loadLive(){
+ document.getElementById('dataStatus').textContent='Loading uploaded fights…';
+ jsonp({fights:'1'}).then(function(data){
+  if(!data||!Array.isArray(data.fights))throw new Error('no fight list');
+  applyData(data.fights,false,data.fights.length+' live beta fight(s) loaded.');
+ }).catch(function(e){
+  applyData(sampleData(),true,'Receiver unreachable ('+e.message+') — showing SAMPLE DATA.');
+ });}
+document.getElementById('refreshBtn').onclick=loadLive;
+document.getElementById('sampleBtn').onclick=function(){
+ if(sampleMode)loadLive();
+ else applyData(sampleData(),true,'SAMPLE DATA — illustrative only, not real uploads.');};
+loadLive();
+</script>
+</body>
+</html>
