@@ -126,7 +126,8 @@ function rows(metric){
    sub_job:p.sub_job||((F.jobs||{})[p.name]||{}).sub_job||'',
    job_level:p.job_level||((F.jobs||{})[p.name]||{}).job_level||0,
    sub_job_level:p.sub_job_level||((F.jobs||{})[p.name]||{}).sub_job_level||0,
-   amount:amt,active_secs:p.active_secs||0,deaths:p.deaths||0,
+   amount:amt,sc:p.sc_damage||0,scCount:p.sc_count||0,
+   active_secs:p.active_secs||0,deaths:p.deaths||0,
    buckets:p[metric+'_b']||[]};}).filter(function(r){return r.amount>0||metric=='dealt';});
  rs.sort(function(a,b){return b.amount-a.amount||a.name.localeCompare(b.name);});
  rs.forEach(function(r,i){r.color=COLORS[i%COLORS.length];
@@ -141,14 +142,17 @@ function parseColor(p){return p>=95?'#e87fb1':p>=75?'#ff8000':
  p>=50?'#a335ee':p>=25?'#0070dd':'#1eff00';}
 function tableHtml(metric,unit){
  var d=rows(metric), max=d.rows.length?d.rows[0].amount:1;
- var h='<table><thead><tr><th>Parse %</th><th>Name</th><th class="amt">Amount</th><th>Active</th><th>'+unit+'</th><th>Deaths</th></tr></thead><tbody>';
+ var showSc=metric=='dealt';
+ var h='<table><thead><tr><th>Parse %</th><th>Name</th><th class="amt">Amount</th>'+(showSc?'<th>Skillchain</th>':'')+'<th>Active</th><th>'+unit+'</th><th>Deaths</th></tr></thead><tbody>';
  d.rows.forEach(function(r){
   h+='<tr><td class="parse" style="color:'+parseColor(r.pct)+'">'+Math.round(r.pct)+'</td><td style="color:'+r.color+'">'+esc(r.name)+(r.job?' <span class="note">'+esc(jobLabel(r))+'</span>':'')+
   '</td><td class="amt"><span class="pct">'+r.pct.toFixed(2)+'%</span><span class="barwrap"><span class="bar" style="width:'+
   (max?r.amount*100/max:0)+'%;background:'+r.color+'"></span></span>'+fmtAmt(r.amount)+
-  '</td><td class="num">'+r.active.toFixed(2)+'%</td><td class="dps">'+fmtN(r.dps)+'</td><td class="num">'+r.deaths+'</td></tr>';});
+  '</td>'+(showSc?'<td class="num">'+(r.sc?fmtN(r.sc)+(r.scCount?' x'+r.scCount:''):'—')+'</td>':'')+
+  '<td class="num">'+r.active.toFixed(2)+'%</td><td class="dps">'+fmtN(r.dps)+'</td><td class="num">'+r.deaths+'</td></tr>';});
+ var scTot=d.rows.reduce(function(s,r){return s+(r.sc||0);},0);
  h+='<tr class="total"><td class="parse" style="color:#e8d44d">100</td><td>Total</td><td class="amt"><span class="pct">100%</span>'+fmtAmt(d.total)+
-  '</td><td class="num">'+d.dur+'s</td><td class="dps">'+fmtN(d.total/d.dur)+'</td><td></td></tr></tbody></table>';
+  '</td>'+(showSc?'<td class="num">'+fmtN(scTot)+'</td>':'')+'<td class="num">'+d.dur+'s</td><td class="dps">'+fmtN(d.total/d.dur)+'</td><td></td></tr></tbody></table>';
  return h;
 }
 function deathsHtml(){
@@ -331,7 +335,7 @@ function timelineHtml(){
   h+='<tr><td>'+esc(p.name)+'</td><td>'+(g.length?g.join(', '):'none')+'</td></tr>';});
  var tf=window._tlFilter||'all';
  h+='</table><h3>Mechanic timeline</h3><p>'+
-  ['all','mechanic','ws','death','spike'].map(function(k){
+  ['all','mechanic','ws','skillchain','death','spike'].map(function(k){
    return '<button onclick="window._tlFilter=\''+k+'\';render()"'+
     (tf==k?' style="color:#fff;border-color:#7ec8f7"':'')+'>'+k+'</button>';}).join(' ')+'</p>'+
   '<table><tr><th>At</th><th>Kind</th><th>Who</th><th>Detail</th><th>Amount</th></tr>';

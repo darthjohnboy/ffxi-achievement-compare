@@ -399,7 +399,8 @@ function renderFight(F,m){
    sub_job:p.sub_job||((F.jobs||{})[p.name]||{}).sub_job||'',
    job_level:p.job_level||((F.jobs||{})[p.name]||{}).job_level||0,
    sub_job_level:p.sub_job_level||((F.jobs||{})[p.name]||{}).sub_job_level||0,
-   amount:p.dealt||0,taken:p.taken||0,healed:p.healed||0,deaths:p.deaths||0,
+   amount:p.dealt||0,sc:p.sc_damage||0,scCount:p.sc_count||0,
+   taken:p.taken||0,healed:p.healed||0,deaths:p.deaths||0,
    active:p.active_secs||0,buckets:p.dealt_b||[],color:COLORS[idx%COLORS.length]};})
   .sort(function(a,b){return b.amount-a.amount;});
  rows.forEach(function(r,i){r.color=COLORS[i%COLORS.length];shownLines[r.name]=i<6;});
@@ -409,12 +410,13 @@ function renderFight(F,m){
   '<div id="graphwrap"><div class="legend" id="legend"></div>'+
   '<canvas id="cv" width="1200" height="320"></canvas><div id="tooltip"></div></div></div>';
  h+='<div class="panel"><h2>Damage done</h2><table><thead><tr><th>Character</th><th>Job</th>'+
-  '<th class="num">Amount</th><th class="num">%</th><th class="num">DPS</th>'+
+  '<th class="num">Amount</th><th class="num">%</th><th class="num">Skillchain</th><th class="num">DPS</th>'+
   '<th class="num hide">Active</th><th class="num hide">Taken</th><th class="num hide">Healing</th>'+
   '<th class="num hide">Deaths</th></tr></thead><tbody>'+
   rows.map(function(r){return '<tr><td style="color:'+r.color+'"><strong>'+esc(r.name)+'</strong></td>'+
    '<td class="job">'+esc(jobLabel(r)||'—')+'</td><td class="num">'+fmtN(r.amount)+'</td>'+
    '<td class="num">'+(total?(r.amount*100/total).toFixed(1):'0')+'%</td>'+
+   '<td class="num">'+(r.sc?fmtN(r.sc)+(r.scCount?' x'+r.scCount:''):'—')+'</td>'+
    '<td class="num dps">'+fmtN(r.amount/dur)+'</td>'+
    '<td class="num hide">'+Math.min(100,Math.round(r.active*100/dur))+'%</td>'+
    '<td class="num hide">'+fmtN(r.taken)+'</td><td class="num hide">'+fmtN(r.healed)+'</td>'+
@@ -423,7 +425,7 @@ function renderFight(F,m){
  var tl=(F.events&&F.events.length?F.events:(F.timeline||[])).slice()
   .sort(function(a,b){return ((a&&a.at)||0)-((b&&b.at)||0);});
  if(tl.length){
-  var KIND={ws:'Weapon Skill',mechanic:'Mechanic',death:'Death',spike:'Damage spike',
+  var KIND={ws:'Weapon Skill',skillchain:'Skillchain',mechanic:'Mechanic',death:'Death',spike:'Damage spike',
    dispel:'Dispel',silence:'Silence',stun:'Stun',phase:'Phase',buff:'Buff',
    debuff:'Debuff',hate:'Hate',heal:'Heal',cast:'Cast',ready:'Readies'};
   h+='<div class="panel"><h2>Timeline</h2><table><thead><tr><th>Time</th><th>Event</th>'+
