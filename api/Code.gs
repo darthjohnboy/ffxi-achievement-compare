@@ -52,9 +52,10 @@
  *                            newest first (JSONP with &callback=)
  *   GET ?fight=<id>      -> {fight:{...}, meta:{...}}
  *   POST {type:'battlecoach_delete', player, key, id}
- *     Deletes (trashes) one fight. ONLY Darthjohnboy and Stoutheart
- *     keys may delete, and only their own fights; every other
- *     player is denied even for their own logs.
+ *     Deletes (trashes) one fight. player is the ADMIN doing the
+ *     deleting: ONLY Darthjohnboy and Stoutheart keys may delete,
+ *     and they may delete ANY player's fight (bad-log cleanup);
+ *     every other player is denied even for their own logs.
  *   Plain GET (no params) still returns the players JSON above.
  * First deploy of this version asks to authorize Drive access.
  */
@@ -442,8 +443,9 @@ function getFight(id) {
   }
 }
 
-// Only these two players may delete fights, and only their own.
-// Everyone else is denied even with a valid key for their own logs.
+// Only these two admins may delete fights, but they may delete ANY
+// player's fight. Everyone else is denied even with a valid key
+// for their own logs.
 var DELETE_ALLOWED = {Darthjohnboy: true, Stoutheart: true};
 
 function deleteFight(body) {
@@ -468,7 +470,8 @@ function deleteFight(body) {
     var file;
     try { file = DriveApp.getFileById(id); }
     catch (err) { return jsonOut({ok: false, error: 'no such fight'}); }
-    // Only files actually in the fights folder, owned by the caller.
+    // Only files actually in the fights folder. Admins (whitelist +
+    // key check above) may delete any player's fight in it.
     var parents = file.getParents(), inFolder = false;
     while (parents.hasNext()) {
       if (parents.next().getId() === folder.getId()) inFolder = true;
@@ -476,11 +479,9 @@ function deleteFight(body) {
     if (!inFolder) return jsonOut({ok: false, error: 'no such fight'});
     var meta = {};
     try { meta = JSON.parse(file.getDescription() || '{}'); } catch (e) {}
-    if (meta.player !== player) {
-      return jsonOut({ok: false, error: 'not your fight'});
-    }
     file.setTrashed(true);
-    return jsonOut({ok: true, deleted: id});
+    return jsonOut({ok: true, deleted: id, owner: meta.player || null,
+                    deleted_by: player});
   } finally {
     lock.releaseLock();
   }
