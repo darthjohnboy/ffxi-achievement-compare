@@ -56,7 +56,7 @@ a{color:#7ec8f7}
 
 <div class="drop" id="uploaded">
 <h3 style="margin-top:0">Uploaded fights</h3>
-<p class="note">Auto-uploaded important boss/arena fights from BattleCoach (EP/trash stays local unless <code>//coach upload</code> forces it; tag with <code>//coach category &lt;name&gt;</code>).
+<p class="note">Auto-uploaded important boss/arena fights from BattleCoach (EP/trash stays local unless <code>//coach upload</code> forces it; tag with <code>//coach category &lt;name&gt;</code>; HTMB difficulty with <code>//coach diff ve|e|n|d|vd</code>).
 Pick one to view, or Compare against the fight currently shown. Delete is admin key-gated: only Darthjohnboy and Stoutheart can delete, and they can delete any log.
 Tick &ldquo;Remember delete key&rdquo; to keep your key in this browser (localStorage) so you are not prompted every visit &mdash; only do this on your own computer. Untick it or use Clear to remove it.</p>
 <p><button id="refreshfights">Refresh list</button>
@@ -67,6 +67,7 @@ Tick &ldquo;Remember delete key&rdquo; to keep your key in this browser (localSt
 <p><input id="fightsearch" type="search" placeholder="Search target / zone / player / job" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px;width:260px">
 <select id="fightplayer" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px"><option value="">All players</option></select>
 <select id="fightjob" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px"><option value="">All jobs</option></select>
+<select id="fightdiff" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px" title="HTMB difficulty tag (//coach diff ve|e|n|d|vd)"><option value="">All difficulties</option><option value="VE">VE - Very Easy</option><option value="E">E - Easy</option><option value="N">N - Normal</option><option value="D">D - Difficult</option><option value="VD">VD - Very Difficult</option><option value="none">Untagged</option></select>
 <select id="fightsort" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px">
 <option value="new">Newest first</option><option value="kill">Fastest kill</option>
 <option value="dps">Highest DPS</option><option value="target">Target A-Z</option>
@@ -373,8 +374,8 @@ function draw(){
 })();
 function render(){
  document.getElementById('report').style.display='';
- document.getElementById('title').textContent=F.target||'Fight';
- var sub=(F.category||'Other')+' · '+(F.zone?F.zone+' · ':'')+(F.self_job&&F.self_job.job?jobLabel(F.self_job)+' · ':'');
+ document.getElementById('title').textContent=(F.target||'Fight')+(diffOf(F)?' ['+diffOf(F)+']':'');
+ var sub=(F.category||'Other')+(diffOf(F)?' '+diffOf(F)+' - '+DIFF_LABEL[diffOf(F)]:'')+' · '+(F.zone?F.zone+' · ':'')+(F.self_job&&F.self_job.job?jobLabel(F.self_job)+' · ':'');
  if(F.session){var st=F.session;
   sub+='Session '+fmtT(F.duration||0)+' · kills '+(st.kills||0)+' ('+Math.round(st.kills_per_hour||0)+'/hr) · EP '+(st.ep||0)+' ('+Math.round(st.ep_per_hour||0)+'/hr) · downtime '+(st.downtime_secs||0)+'s ('+Math.round(st.downtime_pct||0)+'%, longest '+(st.longest_gap_secs||0)+'s)';
  }else sub+='Entire Fight '+fmtT(F.duration||0);
@@ -425,6 +426,7 @@ function bestKillMeta(){
  var cat=F.category||(curMeta?metaCat(curMeta):'Other');
  var cands=metas.filter(function(m){
   return !m.session&&m.duration>0&&metaCat(m)==cat&&
+   (!diffOf(F)||diffOf(m)==diffOf(F))&&
    normTarget(m.target)==normTarget(F.target)&&
    (!curMeta||m.id!=curMeta.id)&&
    !(m.started&&F.started&&m.started==F.started);});
@@ -440,7 +442,7 @@ function compareBestKill(){
  if(!(window._fightMetas||[]).length){
   st.textContent='No uploaded fight list loaded yet.';return;}
  var m=bestKillMeta();
- if(!m){st.textContent='No other uploaded kill of this target + category to compare.';return;}
+ if(!m){st.textContent='No other uploaded kill of this target + category'+(diffOf(F)?' + difficulty '+diffOf(F):'')+' to compare.';return;}
  st.textContent='Loading best kill: '+(m.player||'')+' '+fmtT(m.duration)+'...';
  fetchFight(m).then(function(f){
   compareWith(f);
@@ -548,6 +550,9 @@ function fightWhen(m){
 }
 
 var CATEGORIES=['All','Ambuscade','Dynamis Divergence','Geas Fete','High Tier BF','Limbus','Master Trials','Odyssey','Omen','Sortie','Exemplar','Other'];
+var DIFF_LABEL={VE:'Very Easy',E:'Easy',N:'Normal',D:'Difficult',VD:'Very Difficult'};
+function diffOf(x){var d=x&&x.difficulty;return DIFF_LABEL[d]?d:'';}
+function diffBadge(x){var d=diffOf(x);return d?' <span class="dps" title="HTMB difficulty: '+DIFF_LABEL[d]+'">['+d+']</span>':'';}
 var curCat='All';
 function metaCat(m){var c=m.category||'Other';
  var legacy={'Aeonics':'Geas Fete','HTMB':'High Tier BF','Domain':'Other','Other/EP':'Other'};
@@ -587,6 +592,7 @@ function renderFightList(){
  var q=(document.getElementById('fightsearch').value||'').toLowerCase();
  var player=document.getElementById('fightplayer').value;
  var job=document.getElementById('fightjob').value;
+ var diff=document.getElementById('fightdiff').value;
  var sort=document.getElementById('fightsort').value;
  var group=document.getElementById('fightgroup').value;
  var showTrash=document.getElementById('showtrash').checked;
@@ -595,7 +601,9 @@ function renderFightList(){
   if(curCat=='All'&&!showTrash&&!r.m.session&&(metaCat(r.m)=='Other'||metaCat(r.m)=='Exemplar'))return false;
   if(player&&r.m.player!=player)return false;
   if(job&&metaJobs(r.m).indexOf(job)<0)return false;
-  if(q&&((r.m.target||'')+' '+(r.m.zone||'')+' '+(r.m.player||'')+' '+metaCat(r.m)+' '+jobLabel(r.m)+' '+(r.m.party_jobs||[]).map(function(p){return p.name+' '+jobLabel(p);}).join(' ')).toLowerCase().indexOf(q)<0)return false;
+  if(diff=='none'&&diffOf(r.m))return false;
+  if(diff&&diff!='none'&&diffOf(r.m)!=diff)return false;
+  if(q&&((r.m.target||'')+' '+(r.m.zone||'')+' '+(r.m.player||'')+' '+metaCat(r.m)+' '+diffOf(r.m)+' '+(DIFF_LABEL[diffOf(r.m)]||'')+' '+jobLabel(r.m)+' '+(r.m.party_jobs||[]).map(function(p){return p.name+' '+jobLabel(p);}).join(' ')).toLowerCase().indexOf(q)<0)return false;
   return true;});
  rows.sort(function(a,b){
   if(sort=='kill')return (a.m.duration||0)-(b.m.duration||0);
@@ -613,8 +621,8 @@ function renderFightList(){
   var tgt=m.target||'Fight';
   if(m.session&&/^Exemplar session/.test(tgt))
    tgt='Exemplar'+(m.zone?' \u2014 '+m.zone:'')+tgt.replace(/^Exemplar session/,'').replace(/^ \((.*) x(\d+)\)$/,' \u2014 $1 x$2');
-  return '<tr><td><strong>'+esc(m.player||'Unknown')+'</strong>'+(m.job?' <span class="dps">'+esc(jobLabel(m))+'</span>':'')+'<br><span class="note">'+esc(fightWhen(m))+'</span>'+((m.party_jobs&&m.party_jobs.length>1)?'<br><span class="note">'+m.party_jobs.map(function(p){return esc(p.name)+' '+esc(jobLabel(p));}).join(' \u00b7 ')+'</span>':'')+'</td><td>'+esc(metaCat(m))+
-   '</td><td><strong>'+esc(tgt)+'</strong>'+(m.session?' <span class="dps">[SESSION]</span><br><span class="dps">kills '+(m.kills||0)+' \u00b7 '+(m.kills_per_hour||0)+' kills/hr</span> \u00b7 EP '+(m.ep||0)+' ('+(m.ep_per_hour||0)+'/hr) \u00b7 downtime '+(m.downtime_pct||0)+'%':'')+((m.zone&&!m.session)?'<br><span class="note">'+esc(m.zone)+'</span>':'')+
+  return '<tr><td><strong>'+esc(m.player||'Unknown')+'</strong>'+(m.job?' <span class="dps">'+esc(jobLabel(m))+'</span>':'')+'<br><span class="note">'+esc(fightWhen(m))+'</span>'+((m.party_jobs&&m.party_jobs.length>1)?'<br><span class="note">'+m.party_jobs.map(function(p){return esc(p.name)+' '+esc(jobLabel(p));}).join(' \u00b7 ')+'</span>':'')+'</td><td>'+esc(metaCat(m))+diffBadge(m)+
+   '</td><td><strong>'+esc(tgt)+'</strong>'+diffBadge(m)+(m.session?' <span class="dps">[SESSION]</span><br><span class="dps">kills '+(m.kills||0)+' \u00b7 '+(m.kills_per_hour||0)+' kills/hr</span> \u00b7 EP '+(m.ep||0)+' ('+(m.ep_per_hour||0)+'/hr) \u00b7 downtime '+(m.downtime_pct||0)+'%':'')+((m.zone&&!m.session)?'<br><span class="note">'+esc(m.zone)+'</span>':'')+
    '</td><td>'+fmtT(m.duration||0)+'</td><td class="dps">'+(m.total_dps||'')+
    '</td><td><button data-view="'+r.i+
    '">View</button> <button data-cmp="'+r.i+'">Compare</button> <button data-best="'+r.i+'">Best</button>'+
@@ -639,7 +647,7 @@ function renderFightList(){
 document.getElementById('cattabs').addEventListener('click',function(e){
  var c=e.target.getAttribute&&e.target.getAttribute('data-cat');
  if(!c)return;curCat=c;buildCatTabs();renderFightList();});
-['fightsearch','fightplayer','fightjob','fightsort','fightgroup','showtrash'].forEach(function(id){
+['fightsearch','fightplayer','fightjob','fightdiff','fightsort','fightgroup','showtrash'].forEach(function(id){
  document.getElementById(id).addEventListener('input',renderFightList);
  document.getElementById(id).addEventListener('change',renderFightList);});
 function loadFightList(){

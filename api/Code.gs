@@ -322,6 +322,10 @@ function doPost(e) {
         player: player, target: target, duration: duration,
         category: String(fight.category || 'Other/EP').slice(0, 40),
         zone: String(fight.zone || '').slice(0, 60),
+        // v1.10.6 HTMB difficulty tag (VE/E/N/D/VD, '' = untagged)
+        difficulty: ['VE','E','N','D','VD'].indexOf(
+          String(fight.difficulty || '')) >= 0
+          ? String(fight.difficulty) : '',
         started: started, uploaded_at: new Date().toISOString(),
         total_dps: duration > 0 ? Math.round(total / duration) : 0
       };

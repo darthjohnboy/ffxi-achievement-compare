@@ -87,6 +87,7 @@ footer{max-width:1280px;margin:auto;padding:10px 20px 34px;color:#7c8da0;font-si
 <label>Content<select id="fCategory"></select></label>
 <label>Job<select id="fJob"><option value="">All jobs</option></select></label>
 <label>Player<select id="fPlayer"><option value="">All players</option></select></label>
+<label>Difficulty<select id="fDiff" title="HTMB difficulty tag (//coach diff ve|e|n|d|vd)"><option value="">All difficulties</option><option value="VE">VE - Very Easy</option><option value="E">E - Easy</option><option value="N">N - Normal</option><option value="D">D - Difficult</option><option value="VD">VD - Very Difficult</option><option value="none">Untagged</option></select></label>
 <label>Search<input id="fSearch" type="search" placeholder="target / zone / player"></label>
 <label>Rank by<select id="fMetric">
 <option value="dps">Total DPS</option>
@@ -190,6 +191,9 @@ function metaJobs(m){var out=[];if(m.job)out.push(m.job);
 function when(m){var d=m.started?new Date(m.started*1000):(m.uploaded_at?new Date(m.uploaded_at):null);
  return d?d.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'})+' '+d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}):'';}
 function serverOf(m){return m.server||'Quetzalcoatl';}
+var DIFF_LABEL={VE:'Very Easy',E:'Easy',N:'Normal',D:'Difficult',VD:'Very Difficult'};
+function diffOf(x){var d=x&&x.difficulty;return DIFF_LABEL[d]?d:'';}
+function diffBadge(x){var d=diffOf(x);return d?' <span class="dps" title="HTMB difficulty: '+DIFF_LABEL[d]+'">['+d+']</span>':'';}
 function jsonp(params){return new Promise(function(resolve,reject){
  var cb='bcPub'+(++jsonpSeq)+'_'+Date.now();
  var script=document.createElement('script');
@@ -228,7 +232,7 @@ function sampleData(){
  add('Darthjohnboy','COR','DNC','Ambuscade','Ambuscade Vol.1','Mhaura',171,18760);
  add('Stoutheart','PLD','RUN','Omen','Ou','Reisenjima Henge',402,14210);
  add('Darthjohnboy','BLU','NIN','Dynamis Divergence','Dynamis Divergence - San d\'Oria','Dynamis',1500,16940);
- add('Karuktah','WHM','SCH','High Tier BF','Ark Angel TT','La\'Loff Amphitheatre',154,9870);
+ add('Karuktah','WHM','SCH','High Tier BF','Ark Angel TT','La\'Loff Amphitheatre',154,9870,{difficulty:'N'});
  add('Darthjohnboy','DRG','SAM','Exemplar','Exemplar - King Ranperre\'s Tomb - Locus Dire Bat x142','King Ranperre\'s Tomb',1800,15480,
   {session:true,kills:142,kills_per_hour:284,ep:71200,ep_per_hour:142400,downtime_pct:18});
  add('Enz','MNK','WAR','Geas Fete','Albumen','Reisenjima',322,17110);
@@ -264,13 +268,16 @@ function filtered(){
  var cat=document.getElementById('fCategory').value;
  var job=document.getElementById('fJob').value;
  var player=document.getElementById('fPlayer').value;
+ var diff=document.getElementById('fDiff').value;
  var q=(document.getElementById('fSearch').value||'').toLowerCase();
  return metas.map(function(m,i){return{m:m,i:i};}).filter(function(r){
   if(srv&&serverOf(r.m)!=srv)return false;
   if(cat&&metaCat(r.m)!=cat)return false;
   if(job&&metaJobs(r.m).indexOf(job)<0)return false;
   if(player&&r.m.player!=player)return false;
-  if(q&&((r.m.target||'')+' '+(r.m.zone||'')+' '+(r.m.player||'')+' '+metaCat(r.m)).toLowerCase().indexOf(q)<0)return false;
+  if(diff=='none'&&diffOf(r.m))return false;
+  if(diff&&diff!='none'&&diffOf(r.m)!=diff)return false;
+  if(q&&((r.m.target||'')+' '+(r.m.zone||'')+' '+(r.m.player||'')+' '+metaCat(r.m)+' '+diffOf(r.m)+' '+(DIFF_LABEL[diffOf(r.m)]||'')).toLowerCase().indexOf(q)<0)return false;
   return true;});}
 function parseColor(p){return p>=95?'#e87fb1':p>=75?'#ff8000':p>=50?'#a335ee':p>=25?'#0070dd':'#1eff00';}
 function renderBoard(){
@@ -300,7 +307,7 @@ function renderBoard(){
    '<br><span class="note">'+esc(serverOf(m))+'</span></td>'+
    '<td class="job">'+esc(jobLabel(m)||'—')+'</td>'+
    '<td class="parse" style="color:'+parseColor(pct)+'">'+pct+'</td>'+
-   '<td><strong>'+esc(m.target||'Fight')+'</strong>'+(m.session?' <span class="dps">[SESSION]</span><br><span class="note">kills '+(m.kills||0)+' · '+(m.kills_per_hour||0)+'/hr · EP '+(m.ep_per_hour||0)+'/hr</span>':'')+
+   '<td><strong>'+esc(m.target||'Fight')+'</strong>'+diffBadge(m)+(m.session?' <span class="dps">[SESSION]</span><br><span class="note">kills '+(m.kills||0)+' · '+(m.kills_per_hour||0)+'/hr · EP '+(m.ep_per_hour||0)+'/hr</span>':'')+
    (m.zone?'<br><span class="note">'+esc(m.zone)+'</span>':'')+'</td>'+
    '<td class="hide">'+esc(metaCat(m))+'</td>'+
    '<td class="num dps">'+fmtN(m.total_dps)+'</td>'+
@@ -308,7 +315,7 @@ function renderBoard(){
    '<td class="hide note">'+esc(when(m))+'</td>'+
    '<td><button class="btn ghost" data-fight="'+r.i+'">View</button></td></tr>';}).join('');
  document.getElementById('board').innerHTML=h+'</tbody></table>';}
-['fServer','fCategory','fJob','fPlayer','fSearch','fMetric'].forEach(function(id){
+['fServer','fCategory','fJob','fPlayer','fDiff','fSearch','fMetric'].forEach(function(id){
  document.getElementById(id).addEventListener('input',renderBoard);
  document.getElementById(id).addEventListener('change',renderBoard);});
 document.getElementById('catgrid').addEventListener('click',function(e){
@@ -349,13 +356,13 @@ function renderCharPage(name,jobFilter){
   '</select></label></p>'+
   '<h3>Best parse per category</h3><table><thead><tr><th>Category</th><th>Target</th><th>Job</th><th class="num">Total DPS</th><th class="num">Kill</th><th></th></tr></thead><tbody>'+
   Object.keys(bestByCat).sort().map(function(c){var r=bestByCat[c];
-   return '<tr><td>'+esc(c)+'</td><td><strong>'+esc(r.m.target||'Fight')+'</strong></td>'+
+   return '<tr><td>'+esc(c)+'</td><td><strong>'+esc(r.m.target||'Fight')+'</strong>'+diffBadge(r.m)+'</td>'+
     '<td class="job">'+esc(jobLabel(r.m)||'—')+'</td><td class="num dps">'+fmtN(r.m.total_dps)+'</td>'+
     '<td class="num">'+fmtT(r.m.duration)+'</td>'+
     '<td><button class="btn ghost" data-fight="'+r.i+'">View</button></td></tr>';}).join('')+
   '</tbody></table><h3 style="margin-top:18px">Fights'+(jobFilter?' as '+esc(jobFilter):'')+'</h3>'+
   '<table><thead><tr><th>Target</th><th>Category</th><th>Job</th><th class="num">Total DPS</th><th class="num">Kill</th><th>When</th><th></th></tr></thead><tbody>'+
-  shown.map(function(r){return '<tr><td><strong>'+esc(r.m.target||'Fight')+'</strong></td>'+
+  shown.map(function(r){return '<tr><td><strong>'+esc(r.m.target||'Fight')+'</strong>'+diffBadge(r.m)+'</td>'+
    '<td>'+esc(metaCat(r.m))+'</td><td class="job">'+esc(jobLabel(r.m)||'—')+'</td>'+
    '<td class="num dps">'+fmtN(r.m.total_dps)+'</td><td class="num">'+fmtT(r.m.duration)+'</td>'+
    '<td class="note">'+esc(when(r.m))+'</td>'+
@@ -375,8 +382,8 @@ var curFight=null, shownLines={};
 function openFight(i){
  var m=metas[i];if(!m)return;
  show('fight');
- document.getElementById('fightTitle').textContent=m.target||'View Fight';
- document.getElementById('fightSub').textContent=metaCat(m)+' · '+(m.zone?m.zone+' · ':'')+
+ document.getElementById('fightTitle').textContent=(m.target||'View Fight')+(diffOf(m)?' ['+diffOf(m)+']':'');
+ document.getElementById('fightSub').textContent=metaCat(m)+(diffOf(m)?' '+diffOf(m)+' - '+DIFF_LABEL[diffOf(m)]:'')+' · '+(m.zone?m.zone+' · ':'')+
   'uploaded by '+(m.player||'Unknown')+(jobLabel(m)?' ('+jobLabel(m)+')':'')+' · '+when(m)+
   ' · kill '+fmtT(m.duration)+' · total '+fmtN(m.total_dps)+' DPS';
  var body=document.getElementById('fightBody');
