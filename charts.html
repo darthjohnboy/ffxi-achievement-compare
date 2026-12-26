@@ -165,7 +165,27 @@ function deathsHtml(){
 }
 function wsHtml(){
  var e=F.ws_efficiency;
- if(!e||!e.count)return '<p class="note">No WS efficiency data (older fight, or wseff feature off).</p>';
+ if(!e||!e.count){
+  // Pre-v1.10.3 EP sessions exported ws_efficiency empty even
+  // though WS were fired; parse block still has the uploader's
+  // WS totals, just no TP. Show those instead of a blank tab.
+  var me=(F.self_job&&F.self_job.name)||F.uploader;
+  var self=(F.party||[]).filter(function(p){return p.name===me;})[0];
+  var ws=self&&self.parse&&self.parse.ws;
+  if(ws&&ws.tally){
+   var fh='<p class="note">TP was not captured for this upload (EP session before v1.10.3), so no dmg/1000 TP. Weapon skills from parse data:</p>';
+   fh+='<p>WS x'+ws.tally+' &middot; total '+fmtN(ws.damage||0)+' dmg &middot; avg '+fmtN((ws.damage||0)/Math.max(1,ws.tally-(ws.miss||0)))+' &middot; misses '+(ws.miss||0)+'</p>';
+   fh+='<table><thead><tr><th>WS</th><th>Uses</th><th>Damage</th><th>Avg</th><th>Max</th><th>Miss</th></tr></thead><tbody>';
+   Object.keys(ws.abilities||{}).map(function(k){return{name:k,a:ws.abilities[k]};})
+    .sort(function(x,y){return (y.a.damage||0)-(x.a.damage||0);})
+    .forEach(function(row){var a=row.a;
+     fh+='<tr><td>'+esc(row.name)+'</td><td>'+a.tally+'</td><td class="num">'+fmtN(a.damage||0)+
+      '</td><td class="num">'+fmtN((a.damage||0)/Math.max(1,a.tally-(a.miss||0)))+
+      '</td><td class="num">'+fmtN(a.max||0)+'</td><td>'+(a.miss||0)+'</td></tr>';});
+   return fh+'</tbody></table>';
+  }
+  return '<p class="note">No WS efficiency data (older fight, or wseff feature off).</p>';
+ }
  var h='<p>WS x'+e.count+' &middot; avg '+fmtN(e.avg_dmg)+' dmg &middot; <b>'+fmtN(e.dmg_per_1000tp)+' dmg/1000 TP</b> &middot; avg TP '+fmtN(e.avg_tp)+
   ' &middot; misses '+(e.misses||0)+' &middot; held 2000+ TP x'+(e.held_2000||0)+'</p>';
  h+='<table><thead><tr><th>At</th><th>WS</th><th>Damage</th><th>SC</th><th>TP</th><th>dmg/1000TP</th><th>Interval</th></tr></thead><tbody>';
