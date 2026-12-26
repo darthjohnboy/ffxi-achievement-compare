@@ -58,6 +58,11 @@
  *     every other player is denied even for their own logs.
  *   Plain GET (no params) still returns the players JSON above.
  * First deploy of this version asks to authorize Drive access.
+ *
+ * ASKBRUNO MAILBOX (added 2026-12-26): in-game //ask
+ * questions + answers via the script cache. Needs Script
+ * Property ASKBRUNO_TOKEN set (value held by Bruno + the
+ * PC helper config, never in this file). See askQuestion.
  */
 
 var FORM_ID = '1oFK68D6n_kTSVLCo3uTunlsIs7r_w0YB84jMJYOh8Zo';
@@ -78,6 +83,10 @@ function doGet(e) {
   var result;
   if (params.fights) result = listFights();
   else if (params.fight) result = getFight(params.fight);
+  else if (params.askpending) result = askPending();
+  else if (params.ask) result = askGet(params.ask, params.token);
+  else if (params.askanswer) result =
+    askGetAnswer(params.askanswer, params.token);
   else result = buildPlayersJson();
   var json = JSON.stringify(result);
   var out;
@@ -282,6 +291,12 @@ function doPost(e) {
     var body = JSON.parse(raw);
     if (body && body.type === 'battlecoach_delete') {
       return deleteFight(body);
+    }
+    if (body && body.type === 'askbruno_question') {
+      return askQuestion(body);
+    }
+    if (body && body.type === 'askbruno_answer') {
+      return askAnswer(body);
     }
     if (!body || body.type !== 'battlecoach_fight') {
       return jsonOut({ok: false, error: 'unknown type'});
@@ -489,4 +504,137 @@ function deleteFight(body) {
   } finally {
     lock.releaseLock();
   }
+}
+
+// ---- AskBruno mailbox (added 2026-12-26) ----
+// In-game //ask questions land here; Bruno's wake hook polls
+// ?askpending=1 (ids only, no content), fetches the question
+// with the mailbox token, and POSTs the answer back. The PC
+// helper polls ?askanswer=<id> with the same token.
+//   POST {type:'askbruno_question', player, key, id, question,
+//         job, zone, target}   key checked like syncs/fights
+//   POST {type:'askbruno_answer', token, id, answer}
+//   GET ?askpending=1          -> {pending:[{id,player,at}]}
+//   GET ?ask=<id>&token=...    -> {ok, question:{...}}
+//   GET ?askanswer=<id>&token=... -> {ok, answer} | pending
+// Token: Script Property ASKBRUNO_TOKEN (never in this file).
+// Storage is the script cache (6h TTL): a mailbox, not an archive.
+var ASK_TTL = 21600;
+
+function askTokenOk(token) {
+  var expected = PropertiesService.getScriptProperties()
+    .getProperty('ASKBRUNO_TOKEN');
+  return !!expected && !!token && String(token) === expected;
+}
+
+function askPendingIds(c) {
+  try {
+    var ids = JSON.parse(c.get('ASK_PENDING') || '[]');
+    return Array.isArray(ids) ? ids : [];
+  } catch (e) { return []; }
+}
+
+function askQuestion(body) {
+  var player = String(body.player || '').trim();
+  if (!/^[A-Za-z][A-Za-z0-9]{1,30}$/.test(player)) {
+    return jsonOut({ok: false, error: 'bad player'});
+  }
+  var expectedKey = PropertiesService.getScriptProperties()
+    .getProperty('KEY_' + player);
+  if (!expectedKey || body.key !== expectedKey) {
+    return jsonOut({ok: false, error: 'key rejected'});
+  }
+  var id = String(body.id || '');
+  if (!/^[A-Za-z0-9-]{8,80}$/.test(id)) {
+    return jsonOut({ok: false, error: 'bad id'});
+  }
+  var question = String(body.question || '').trim().slice(0, 500);
+  if (!question) return jsonOut({ok: false, error: 'empty question'});
+  var c = scriptCache();
+  if (!c) return jsonOut({ok: false, error: 'cache unavailable'});
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var entry = {
+      id: id, player: player, question: question,
+      job: String(body.job || '').slice(0, 24),
+      zone: String(body.zone || '').slice(0, 60),
+      target: String(body.target || '').slice(0, 60),
+      at: new Date().toISOString()
+    };
+    c.put('ASK_Q_' + id, JSON.stringify(entry), ASK_TTL);
+    var ids = askPendingIds(c).filter(function(x) { return x !== id; });
+    ids.push(id);
+    if (ids.length > 20) ids = ids.slice(ids.length - 20);
+    c.put('ASK_PENDING', JSON.stringify(ids), ASK_TTL);
+    return jsonOut({ok: true, id: id});
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function askAnswer(body) {
+  if (!askTokenOk(body.token)) {
+    return jsonOut({ok: false, error: 'token rejected'});
+  }
+  var id = String(body.id || '');
+  if (!/^[A-Za-z0-9-]{8,80}$/.test(id)) {
+    return jsonOut({ok: false, error: 'bad id'});
+  }
+  // FFXI chat is Shift-JIS: keep the answer plain ASCII.
+  var answer = String(body.answer || '')
+    .replace(/[^\x20-\x7E\n]/g, '?').trim().slice(0, 2000);
+  if (!answer) return jsonOut({ok: false, error: 'empty answer'});
+  var c = scriptCache();
+  if (!c) return jsonOut({ok: false, error: 'cache unavailable'});
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    c.put('ASK_A_' + id, answer, ASK_TTL);
+    var ids = askPendingIds(c).filter(function(x) { return x !== id; });
+    c.put('ASK_PENDING', JSON.stringify(ids), ASK_TTL);
+    return jsonOut({ok: true, id: id});
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function askPending() {
+  var c = scriptCache();
+  if (!c) return {pending: []};
+  var out = [];
+  var ids = askPendingIds(c);
+  for (var i = 0; i < ids.length; i++) {
+    if (c.get('ASK_A_' + ids[i])) continue;
+    var raw = c.get('ASK_Q_' + ids[i]);
+    if (!raw) continue;
+    try {
+      var q = JSON.parse(raw);
+      out.push({id: q.id, player: q.player, at: q.at});
+    } catch (e) {}
+  }
+  return {pending: out};
+}
+
+function askGet(id, token) {
+  if (!askTokenOk(token)) return {ok: false, error: 'token rejected'};
+  if (!/^[A-Za-z0-9-]{8,80}$/.test(String(id || ''))) {
+    return {ok: false, error: 'bad id'};
+  }
+  var c = scriptCache();
+  var raw = c && c.get('ASK_Q_' + id);
+  if (!raw) return {ok: false, error: 'no such question'};
+  try { return {ok: true, question: JSON.parse(raw)}; }
+  catch (e) { return {ok: false, error: 'no such question'}; }
+}
+
+function askGetAnswer(id, token) {
+  if (!askTokenOk(token)) return {ok: false, error: 'token rejected'};
+  if (!/^[A-Za-z0-9-]{8,80}$/.test(String(id || ''))) {
+    return {ok: false, error: 'bad id'};
+  }
+  var c = scriptCache();
+  var answer = c && c.get('ASK_A_' + id);
+  if (!answer) return {ok: false, error: 'pending'};
+  return {ok: true, answer: answer};
 }
