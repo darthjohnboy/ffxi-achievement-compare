@@ -57,8 +57,11 @@ a{color:#7ec8f7}
 <div class="drop" id="uploaded">
 <h3 style="margin-top:0">Uploaded fights</h3>
 <p class="note">Auto-uploaded important boss/arena fights from BattleCoach (EP/trash stays local unless <code>//coach upload</code> forces it; tag with <code>//coach category &lt;name&gt;</code>).
-Pick one to view, or Compare against the fight currently shown. Delete is key-gated: only Darthjohnboy and Stoutheart can delete, and only their own fights.</p>
+Pick one to view, or Compare against the fight currently shown. Delete is key-gated: only Darthjohnboy and Stoutheart can delete, and only their own fights.
+Tick &ldquo;Remember delete key&rdquo; to keep your key in this browser (localStorage) so you are not prompted every visit &mdash; only do this on your own computer. Untick it or use Clear to remove it.</p>
 <p><button id="refreshfights">Refresh list</button>
+<label class="note"><input type="checkbox" id="rememberdelkey"> Remember delete key on this browser</label>
+<button id="cleardelkey" style="display:none">Clear remembered key</button>
 <span class="note" id="fightstatus">Loading…</span></p>
 <div class="tabs" id="cattabs"></div>
 <p><input id="fightsearch" type="search" placeholder="Search target / zone / player / job" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px;width:260px">
@@ -664,32 +667,102 @@ function fetchFight(m){
  });
 }
 document.getElementById('refreshfights').onclick=loadFightList;
-/* Delete: key is prompted locally, kept in memory only for this page
-   load (never localStorage, never in a URL). Apps Script sends no
+/* Delete: key is prompted locally and kept in memory for this page
+   load. Only if the user ticks "Remember delete key" is it also
+   stored in this browser's localStorage (per player, never in a
+   URL); unticking the box or Clear removes it. A key is only
+   remembered after a delete with it succeeds, and a failed delete
+   clears it from memory and localStorage. Apps Script sends no
    CORS headers, so the POST is no-cors/opaque; success is verified
    by re-listing and checking the fight is gone. */
-var _delKey=null;
+var _delKey=null,_delKeyPlayer=null;
+var DELKEY_STORE='battlecoach_delete_keys',DELKEY_OPTIN='battlecoach_remember_delete_key';
+function delKeysStored(){
+ try{var o=JSON.parse(localStorage.getItem(DELKEY_STORE)||'{}');
+  return (o&&typeof o=='object')?o:{};}catch(e){return{};}
+}
+function delKeyRememberOn(){
+ var box=document.getElementById('rememberdelkey');
+ return !!(box&&box.checked);
+}
+function delKeyUi(){
+ var stored=delKeysStored(),has=Object.keys(stored).length>0,optin=false;
+ try{optin=localStorage.getItem(DELKEY_OPTIN)=='1';}catch(e){}
+ var box=document.getElementById('rememberdelkey');
+ if(box)box.checked=optin||has;
+ var btn=document.getElementById('cleardelkey');
+ if(btn)btn.style.display=has?'':'none';
+}
+function delKeyClearAll(){
+ try{localStorage.removeItem(DELKEY_STORE);
+  localStorage.removeItem(DELKEY_OPTIN);}catch(e){}
+ _delKey=null;_delKeyPlayer=null;
+ var box=document.getElementById('rememberdelkey');
+ if(box)box.checked=false;
+ delKeyUi();
+}
+function delKeyForget(player){
+ var stored=delKeysStored();
+ if(stored[player]){delete stored[player];
+  try{if(Object.keys(stored).length)
+    localStorage.setItem(DELKEY_STORE,JSON.stringify(stored));
+   else localStorage.removeItem(DELKEY_STORE);}catch(e){}}
+ if(_delKeyPlayer==player){_delKey=null;_delKeyPlayer=null;}
+ delKeyUi();
+}
+function delKeyRemember(player,key){
+ if(!delKeyRememberOn())return;
+ var stored=delKeysStored();stored[player]=key;
+ try{localStorage.setItem(DELKEY_STORE,JSON.stringify(stored));
+  localStorage.setItem(DELKEY_OPTIN,'1');}catch(e){}
+ delKeyUi();
+}
+document.getElementById('rememberdelkey').addEventListener('change',function(){
+ var st=document.getElementById('fightstatus');
+ if(this.checked){
+  try{localStorage.setItem(DELKEY_OPTIN,'1');}catch(e){}
+  if(_delKey&&_delKeyPlayer)delKeyRemember(_delKeyPlayer,_delKey);
+  st.textContent='Delete key will be remembered on this browser after your next successful delete.';
+ }else{
+  delKeyClearAll();
+  st.textContent='Remembered delete key cleared from this browser.';
+ }
+ delKeyUi();
+});
+document.getElementById('cleardelkey').addEventListener('click',function(){
+ delKeyClearAll();
+ document.getElementById('fightstatus').textContent=
+  'Remembered delete key cleared from this browser.';
+});
+delKeyUi();
 function deleteFight(m){
  var st=document.getElementById('fightstatus');
  if(!confirm('Delete this fight?\n'+(m.player||'')+' - '+(m.target||'Fight')+
    ' ('+fightWhen(m)+')\nIt goes to Drive trash.'))return;
- if(!_delKey){
-  _delKey=prompt('Player key for '+m.player+' (kept in memory only, this page load):');
-  if(!_delKey)return;
+ var key=delKeysStored()[m.player]||
+  ((_delKeyPlayer==m.player)?_delKey:null);
+ if(!key){
+  key=prompt('Player key for '+m.player+
+   (delKeyRememberOn()?' (will be remembered on this browser if the delete succeeds):'
+    :' (kept in memory only, this page load):'));
+  if(!key)return;
  }
+ _delKey=key;_delKeyPlayer=m.player;
  st.textContent='Deleting...';
  fetch(API_URL,{method:'POST',mode:'no-cors',
   headers:{'Content-Type':'text/plain'},
   body:JSON.stringify({type:'battlecoach_delete',player:m.player,
-   key:_delKey,id:m.id})})
+   key:key,id:m.id})})
  .then(function(){
   return new Promise(function(r){setTimeout(r,1500);});
  }).then(function(){return jsonp({fights:'1'});})
  .then(function(data){
   var gone=data&&Array.isArray(data.fights)&&
    !data.fights.some(function(f){return f.id==m.id;});
-  if(gone){st.textContent='Deleted '+(m.target||'fight')+'.';}
-  else{_delKey=null;
+  if(gone){delKeyRemember(m.player,key);
+   st.textContent='Deleted '+(m.target||'fight')+'.'+
+    (delKeyRememberOn()?' Key remembered on this browser.':'');}
+  else{delKeyForget(m.player);
    st.textContent='Delete failed - wrong key, or not allowed. Key cleared, try again.';}
   loadFightList();
  }).catch(function(e){st.textContent='Delete failed: '+e.message;});
