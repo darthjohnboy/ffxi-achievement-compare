@@ -56,7 +56,7 @@ a{color:#7ec8f7}
 
 <div class="drop" id="uploaded">
 <h3 style="margin-top:0">Uploaded fights</h3>
-<p class="note">Auto-uploaded important boss/arena fights from BattleCoach (EP/trash stays local unless <code>//coach upload</code> forces it; tag with <code>//coach category &lt;name&gt;</code>; HTMB difficulty with <code>//coach diff ve|e|n|d|vd</code>).
+<p class="note">Auto-uploaded important boss/arena fights from BattleCoach (EP/trash stays local unless <code>//coach upload</code> forces it; tag with <code>//coach category &lt;name&gt;</code>; HTMB/Ambuscade difficulty with <code>//coach diff ve|e|n|d|vd</code>).
 Pick one to view, or Compare against the fight currently shown. Delete is admin key-gated: only Darthjohnboy and Stoutheart can delete, and they can delete any log.
 Tick &ldquo;Remember delete key&rdquo; to keep your key in this browser (localStorage) so you are not prompted every visit &mdash; only do this on your own computer. Untick it or use Clear to remove it.</p>
 <p><button id="refreshfights">Refresh list</button>
@@ -67,7 +67,7 @@ Tick &ldquo;Remember delete key&rdquo; to keep your key in this browser (localSt
 <p><input id="fightsearch" type="search" placeholder="Search target / zone / player / job" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px;width:260px">
 <select id="fightplayer" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px"><option value="">All players</option></select>
 <select id="fightjob" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px"><option value="">All jobs</option></select>
-<select id="fightdiff" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px" title="HTMB difficulty tag (//coach diff ve|e|n|d|vd)"><option value="">All difficulties</option><option value="VE">VE - Very Easy</option><option value="E">E - Easy</option><option value="N">N - Normal</option><option value="D">D - Difficult</option><option value="VD">VD - Very Difficult</option><option value="none">Untagged</option></select>
+<select id="fightdiff" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px" title="HTMB/Ambuscade difficulty tag (//coach diff ve|e|n|d|vd)"><option value="">All difficulties</option><option value="VE">VE - Very Easy</option><option value="E">E - Easy</option><option value="N">N - Normal</option><option value="D">D - Difficult</option><option value="VD">VD - Very Difficult</option><option value="none">Untagged</option></select>
 <select id="fightsort" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px">
 <option value="new">Newest first</option><option value="kill">Fastest kill</option>
 <option value="dps">Highest DPS</option><option value="target">Target A-Z</option>
@@ -552,7 +552,7 @@ function fightWhen(m){
 var CATEGORIES=['All','Ambuscade','Dynamis Divergence','Geas Fete','High Tier BF','Limbus','Master Trials','Odyssey','Omen','Sortie','Exemplar','Other'];
 var DIFF_LABEL={VE:'Very Easy',E:'Easy',N:'Normal',D:'Difficult',VD:'Very Difficult'};
 function diffOf(x){var d=x&&x.difficulty;return DIFF_LABEL[d]?d:'';}
-function diffBadge(x){var d=diffOf(x);return d?' <span class="dps" title="HTMB difficulty: '+DIFF_LABEL[d]+'">['+d+']</span>':'';}
+function diffBadge(x){var d=diffOf(x);return d?' <span class="dps" title="Difficulty: '+DIFF_LABEL[d]+'">['+d+']</span>':'';}
 var curCat='All';
 function metaCat(m){var c=m.category||'Other';
  var legacy={'Aeonics':'Geas Fete','HTMB':'High Tier BF','Domain':'Other','Other/EP':'Other'};

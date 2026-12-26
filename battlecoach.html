@@ -87,7 +87,7 @@ footer{max-width:1280px;margin:auto;padding:10px 20px 34px;color:#7c8da0;font-si
 <label>Content<select id="fCategory"></select></label>
 <label>Job<select id="fJob"><option value="">All jobs</option></select></label>
 <label>Player<select id="fPlayer"><option value="">All players</option></select></label>
-<label>Difficulty<select id="fDiff" title="HTMB difficulty tag (//coach diff ve|e|n|d|vd)"><option value="">All difficulties</option><option value="VE">VE - Very Easy</option><option value="E">E - Easy</option><option value="N">N - Normal</option><option value="D">D - Difficult</option><option value="VD">VD - Very Difficult</option><option value="none">Untagged</option></select></label>
+<label>Difficulty<select id="fDiff" title="HTMB/Ambuscade difficulty tag (//coach diff ve|e|n|d|vd)"><option value="">All difficulties</option><option value="VE">VE - Very Easy</option><option value="E">E - Easy</option><option value="N">N - Normal</option><option value="D">D - Difficult</option><option value="VD">VD - Very Difficult</option><option value="none">Untagged</option></select></label>
 <label>Search<input id="fSearch" type="search" placeholder="target / zone / player"></label>
 <label>Rank by<select id="fMetric">
 <option value="dps">Total DPS</option>
@@ -193,7 +193,7 @@ function when(m){var d=m.started?new Date(m.started*1000):(m.uploaded_at?new Dat
 function serverOf(m){return m.server||'Quetzalcoatl';}
 var DIFF_LABEL={VE:'Very Easy',E:'Easy',N:'Normal',D:'Difficult',VD:'Very Difficult'};
 function diffOf(x){var d=x&&x.difficulty;return DIFF_LABEL[d]?d:'';}
-function diffBadge(x){var d=diffOf(x);return d?' <span class="dps" title="HTMB difficulty: '+DIFF_LABEL[d]+'">['+d+']</span>':'';}
+function diffBadge(x){var d=diffOf(x);return d?' <span class="dps" title="Difficulty: '+DIFF_LABEL[d]+'">['+d+']</span>':'';}
 function jsonp(params){return new Promise(function(resolve,reject){
  var cb='bcPub'+(++jsonpSeq)+'_'+Date.now();
  var script=document.createElement('script');
@@ -228,7 +228,7 @@ function sampleData(){
  add('Sidd','GEO','RDM','Sortie','Aminon','Outer Ra\'Kaznar',291,16400);
  add('Darthjohnboy','DRG','SAM','Odyssey','Kalunga','Sheol Gaol',198,22150);
  add('Makenshi','SAM','WAR','Odyssey','Kalunga','Sheol Gaol',214,20890);
- add('Snaffu','COR','DNC','Ambuscade','Ambuscade Vol.1','Mhaura',164,19320);
+ add('Snaffu','COR','DNC','Ambuscade','Ambuscade Vol.1','Mhaura',164,19320,{difficulty:'VD'});
  add('Darthjohnboy','COR','DNC','Ambuscade','Ambuscade Vol.1','Mhaura',171,18760);
  add('Stoutheart','PLD','RUN','Omen','Ou','Reisenjima Henge',402,14210);
  add('Darthjohnboy','BLU','NIN','Dynamis Divergence','Dynamis Divergence - San d\'Oria','Dynamis',1500,16940);
