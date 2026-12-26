@@ -167,6 +167,36 @@ function deathsHtml(){
   (d.recap&&d.recap.length?d.recap.map(esc).join('<br>'):'<span class="note">no recap recorded</span>')+'</td></tr>';});
  return h+'</tbody></table>';
 }
+function normalizeSc(F){
+ // Pre-v1.10.8 uploads credited the same skillchain to every
+ // participant (Darksyn 35,337 x4 + Rygor 30,626 x3 = one set
+ // of chains counted twice, total 217k). Remove duplicate SC
+ // events (same amount within 2s) from the duplicate holder's
+ // dealt/SC/parse/buckets for display. New uploads have no
+ // duplicates, so this is a no-op there.
+ if(!F||F._scNorm)return F;F._scNorm=1;
+ var seen=[],dups=[];
+ (F.events||[]).forEach(function(ev){
+  if(ev.kind!='skillchain'||!(ev.amt>0))return;
+  var dup=seen.some(function(s){
+   return s.amt===ev.amt&&Math.abs(s.at-ev.at)<=2;});
+  if(dup)dups.push(ev);else seen.push(ev);});
+ dups.forEach(function(ev){
+  var p=(F.party||[]).filter(function(x){
+   return x.name===ev.who;})[0];
+  if(!p)return;
+  p.dealt=Math.max(0,(p.dealt||0)-ev.amt);
+  p.sc_damage=Math.max(0,(p.sc_damage||0)-ev.amt);
+  p.sc_count=Math.max(0,(p.sc_count||0)-1);
+  if(p.parse&&p.parse.skillchain){
+   p.parse.skillchain.damage=Math.max(0,
+    (p.parse.skillchain.damage||0)-ev.amt);
+   p.parse.skillchain.tally=Math.max(0,
+    (p.parse.skillchain.tally||0)-1);}
+  var b=p.dealt_b||[];
+  for(var s=Math.max(0,ev.at-1);s<=ev.at+1;s++){
+   if((b[s]||0)>=ev.amt){b[s]-=ev.amt;break;}}});
+ return F;}
 function wsRows(F){
  // v1.10.8 ws_all: every friendly's WS. Older uploads only
  // have the uploader's ws_efficiency + ws timeline events -
@@ -488,7 +518,7 @@ function compareBestKill(){
 }
 function load(obj,meta){curMeta=meta||null;
  if(!obj||!Array.isArray(obj.party))throw new Error('Not a BattleCoach fight.json (no party array).');
- F=obj;shown={};CMP=null;document.getElementById('cmpout').innerHTML='';document.getElementById('err').textContent='';render();
+ normalizeSc(obj);F=obj;shown={};CMP=null;document.getElementById('cmpout').innerHTML='';document.getElementById('err').textContent='';render();
 }
 function loadText(t){try{load(JSON.parse(t));}catch(e){document.getElementById('err').textContent=e.message;}}
 document.getElementById('tabs').addEventListener('click',function(e){
@@ -535,7 +565,7 @@ document.getElementById('sample').onclick=function(){
    {at:151,kind:'death',who:'Sidd',detail:'killed by Locus Dire Bat',amt:0}]});
 };
 function compareWith(o){
- try{
+ normalizeSc(o);try{
   var tb=[];for(var s=0;s<o.duration;s++){var v=0;
    (o.party||[]).forEach(function(p){v+=(p.dealt_b||[])[s]||0;});tb.push(v);}
   CMP={data:o,total_b:tb};

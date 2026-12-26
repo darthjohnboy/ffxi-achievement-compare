@@ -504,6 +504,36 @@ function deathsHtml(F){
  (F.deaths||[]).forEach(function(d){h+='<tr><td>'+esc(d.at)+'</td><td>'+esc(d.name)+'</td><td>'+esc(d.cause)+'</td><td>'+
   (d.recap&&d.recap.length?d.recap.map(esc).join('<br>'):'<span class="note">no recap recorded</span>')+'</td></tr>';});
  return h+'</tbody></table>';}
+function normalizeSc(F){
+ // Pre-v1.10.8 uploads credited the same skillchain to every
+ // participant (Darksyn 35,337 x4 + Rygor 30,626 x3 = one set
+ // of chains counted twice, total 217k). Remove duplicate SC
+ // events (same amount within 2s) from the duplicate holder's
+ // dealt/SC/parse/buckets for display. New uploads have no
+ // duplicates, so this is a no-op there.
+ if(!F||F._scNorm)return F;F._scNorm=1;
+ var seen=[],dups=[];
+ (F.events||[]).forEach(function(ev){
+  if(ev.kind!='skillchain'||!(ev.amt>0))return;
+  var dup=seen.some(function(s){
+   return s.amt===ev.amt&&Math.abs(s.at-ev.at)<=2;});
+  if(dup)dups.push(ev);else seen.push(ev);});
+ dups.forEach(function(ev){
+  var p=(F.party||[]).filter(function(x){
+   return x.name===ev.who;})[0];
+  if(!p)return;
+  p.dealt=Math.max(0,(p.dealt||0)-ev.amt);
+  p.sc_damage=Math.max(0,(p.sc_damage||0)-ev.amt);
+  p.sc_count=Math.max(0,(p.sc_count||0)-1);
+  if(p.parse&&p.parse.skillchain){
+   p.parse.skillchain.damage=Math.max(0,
+    (p.parse.skillchain.damage||0)-ev.amt);
+   p.parse.skillchain.tally=Math.max(0,
+    (p.parse.skillchain.tally||0)-1);}
+  var b=p.dealt_b||[];
+  for(var s=Math.max(0,ev.at-1);s<=ev.at+1;s++){
+   if((b[s]||0)>=ev.amt){b[s]-=ev.amt;break;}}});
+ return F;}
 function wsRows(F){
  // v1.10.8 ws_all: every friendly's WS. Older uploads only
  // have the uploader's ws_efficiency + ws timeline events -
@@ -656,7 +686,7 @@ function bestKillMeta(){
  cands.sort(function(a,b){return (a.duration-b.duration)||((b.total_dps||0)-(a.total_dps||0));});
  return cands[0]||null;}
 function compareWith(o){
- var F=curFight,out=document.getElementById('cmpout');
+ normalizeSc(o);var F=curFight,out=document.getElementById('cmpout');
  try{
   if(!o||!Array.isArray(o.party))throw new Error('Not a BattleCoach fight.json (no party array).');
   var tb=[];for(var s=0;s<o.duration;s++){var v=0;
@@ -692,7 +722,7 @@ var FIGHT_TABS=[['dealt','Damage Done'],['taken','Damage Taken'],['healed','Heal
  ['deaths','Deaths'],['buffs','Buffs'],['ws','WS'],['parse','Parse'],
  ['timeline','Timeline'],['compare','Compare']];
 function renderFight(F,m){
- curFight=F;curMeta=m||null;curTab='dealt';shownLines={};cmpFight=null;tlFilter='all';
+ normalizeSc(F);curFight=F;curMeta=m||null;curTab='dealt';shownLines={};cmpFight=null;tlFilter='all';
  var h='<nav class="tabs" id="fightTabs">'+FIGHT_TABS.map(function(t){
    return '<button data-ft="'+t[0]+'"'+(t[0]==curTab?' class="on"':'')+'>'+t[1]+'</button>';}).join('')+'</nav>'+
   '<div id="graphwrap"><div class="legend" id="legend"></div>'+
