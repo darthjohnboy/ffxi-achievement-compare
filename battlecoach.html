@@ -31,6 +31,8 @@ select,input[type=search],input[type=text],input[type=email]{background:#161c26;
 button.btn{background:#173a56;color:#fff;border:1px solid #2c5a82;border-radius:4px;padding:8px 14px;cursor:pointer;font-size:14px}
 button.btn:hover{background:#1e4a6e}
 button.btn.ghost{background:#161c26;color:#dde3ea;border-color:#334154}
+button.btn.danger{color:#ff8a8a;border-color:#5a2c2c}
+button.btn.danger:hover{background:#3a1717}
 table{width:100%;border-collapse:collapse;font-size:14px;background:#0d1117}
 th{color:#c7d2df;text-align:left;padding:8px;background:#161d28;border:1px solid #232d3a}
 td{padding:7px 8px;border:1px solid #1d2634;vertical-align:top}
@@ -98,6 +100,12 @@ footer{max-width:1280px;margin:auto;padding:10px 20px 34px;color:#7c8da0;font-si
 <button class="btn ghost" id="sampleBtn" type="button">View sample data</button>
 <span class="note" id="dataStatus">Loading uploaded fights…</span>
 </div>
+<div class="panel" style="padding:10px 16px">
+<span class="note">Admin delete: only Darthjohnboy and Stoutheart can delete, and they can delete any log. It goes to Drive trash.</span>
+<label class="note" style="margin-left:12px"><input type="checkbox" id="rememberdelkey"> Remember delete key on this browser</label>
+<button class="btn ghost" id="cleardelkey" type="button" style="display:none">Clear remembered key</button>
+<span class="note" id="deleteStatus"></span>
+</div>
 <div class="panel">
 <h2 id="boardTitle">All content</h2>
 <p class="sub" id="boardSub"></p>
@@ -117,6 +125,7 @@ footer{max-width:1280px;margin:auto;padding:10px 20px 34px;color:#7c8da0;font-si
 <section class="view" id="view-fight">
 <h1 id="fightTitle">View Fight</h1>
 <p class="sub" id="fightSub">Pick a fight from Rankings or a character page.</p>
+<p id="fightDelete"></p>
 <div id="fightBody"><div class="panel"><p class="note">No fight selected yet.</p></div></div>
 </section>
 
@@ -160,7 +169,7 @@ footer{max-width:1280px;margin:auto;padding:10px 20px 34px;color:#7c8da0;font-si
 <li><b>Public by design:</b> uploaded fights show character names, jobs, party members, damage/healing numbers, buffs and timelines. Don't upload a fight you don't want public — <code>//coach upload auto off</code> stops auto-uploads.</li>
 <li><b>Upload keys</b> are per-character, issued manually in beta, and only authorize uploading (and, for admins, deleting) logs. They are checked server-side and never shown on this site.</li>
 <li><b>No accounts or tracking:</b> this page sets no cookies and runs no analytics. The beta request form stores nothing — it just builds text for you to send.</li>
-<li><b>Deletion:</b> during beta only the admins Darthjohnboy and Stoutheart can delete logs (any log, for bad-log cleanup), from the <a href="charts.html">charts page</a>. Ask Darthjohnboy to remove a log that involves you.</li>
+<li><b>Deletion:</b> during beta only the admins Darthjohnboy and Stoutheart can delete logs (any log, for bad-log cleanup), from this page or the <a href="charts.html">charts page</a>. Ask Darthjohnboy to remove a log that involves you.</li>
 <li><b>Retention:</b> uploaded fights are kept on the receiver (newest 200) until pruned; local copies on your PC auto-prune after 5 days once uploaded.</li>
 </ul>
 <h2>Not affiliated</h2>
@@ -169,7 +178,7 @@ footer{max-width:1280px;margin:auto;padding:10px 20px 34px;color:#7c8da0;font-si
 </section>
 
 </main>
-<footer>BattleCoach closed beta · <a href="charts.html">Full charts / compare / delete</a> · <a href="index.html">Checklist Comparison</a> · because right now, Mr might be better than you</footer>
+<footer>BattleCoach closed beta · <a href="charts.html">Full charts / compare</a> · <a href="index.html">Checklist Comparison</a> · because right now, Mr might be better than you</footer>
 
 <script>
 var API_URL='https://script.google.com/macros/s/AKfycbwgEpK90nzPaQQrJsY4dfiTFZsdidzV_l5orx8k08-E_I0KJCx1t2V-Cy17zJ4_CRvgEw/exec';
@@ -280,6 +289,9 @@ function filtered(){
   if(q&&((r.m.target||'')+' '+(r.m.zone||'')+' '+(r.m.player||'')+' '+metaCat(r.m)+' '+diffOf(r.m)+' '+(DIFF_LABEL[diffOf(r.m)]||'')).toLowerCase().indexOf(q)<0)return false;
   return true;});}
 function parseColor(p){return p>=95?'#e87fb1':p>=75?'#ff8000':p>=50?'#a335ee':p>=25?'#0070dd':'#1eff00';}
+function deleteBtn(i){var m=metas[i];
+ if(sampleMode||!m||!m.id||String(m.id).indexOf('sample')==0)return '';
+ return ' <button class="btn ghost danger" data-del="'+i+'" title="Admin delete (Darthjohnboy / Stoutheart only)">Delete</button>';}
 function renderBoard(){
  var metric=document.getElementById('fMetric').value;
  var cat=document.getElementById('fCategory').value;
@@ -313,7 +325,7 @@ function renderBoard(){
    '<td class="num dps">'+fmtN(m.total_dps)+'</td>'+
    '<td class="num hide">'+fmtT(m.duration)+'</td>'+
    '<td class="hide note">'+esc(when(m))+'</td>'+
-   '<td><button class="btn ghost" data-fight="'+r.i+'">View</button></td></tr>';}).join('');
+   '<td><button class="btn ghost" data-fight="'+r.i+'">View</button>'+deleteBtn(r.i)+'</td></tr>';}).join('');
  document.getElementById('board').innerHTML=h+'</tbody></table>';}
 ['fServer','fCategory','fJob','fPlayer','fDiff','fSearch','fMetric'].forEach(function(id){
  document.getElementById(id).addEventListener('input',renderBoard);
@@ -359,14 +371,14 @@ function renderCharPage(name,jobFilter){
    return '<tr><td>'+esc(c)+'</td><td><strong>'+esc(r.m.target||'Fight')+'</strong>'+diffBadge(r.m)+'</td>'+
     '<td class="job">'+esc(jobLabel(r.m)||'—')+'</td><td class="num dps">'+fmtN(r.m.total_dps)+'</td>'+
     '<td class="num">'+fmtT(r.m.duration)+'</td>'+
-    '<td><button class="btn ghost" data-fight="'+r.i+'">View</button></td></tr>';}).join('')+
+    '<td><button class="btn ghost" data-fight="'+r.i+'">View</button>'+deleteBtn(r.i)+'</td></tr>';}).join('')+
   '</tbody></table><h3 style="margin-top:18px">Fights'+(jobFilter?' as '+esc(jobFilter):'')+'</h3>'+
   '<table><thead><tr><th>Target</th><th>Category</th><th>Job</th><th class="num">Total DPS</th><th class="num">Kill</th><th>When</th><th></th></tr></thead><tbody>'+
   shown.map(function(r){return '<tr><td><strong>'+esc(r.m.target||'Fight')+'</strong>'+diffBadge(r.m)+'</td>'+
    '<td>'+esc(metaCat(r.m))+'</td><td class="job">'+esc(jobLabel(r.m)||'—')+'</td>'+
    '<td class="num dps">'+fmtN(r.m.total_dps)+'</td><td class="num">'+fmtT(r.m.duration)+'</td>'+
    '<td class="note">'+esc(when(r.m))+'</td>'+
-   '<td><button class="btn ghost" data-fight="'+r.i+'">View</button></td></tr>';}).join('')+
+   '<td><button class="btn ghost" data-fight="'+r.i+'">View</button>'+deleteBtn(r.i)+'</td></tr>';}).join('')+
   '</tbody></table></div>';
  document.getElementById('charPage').innerHTML=h;
  document.getElementById('charJob').addEventListener('change',function(){
@@ -374,6 +386,8 @@ function renderCharPage(name,jobFilter){
 document.addEventListener('click',function(e){
  var c=e.target.closest('[data-char]');
  if(c){show('characters');renderCharPage(c.dataset.char,'');return;}
+ var d=e.target.closest('[data-del]');
+ if(d){deleteFight(+d.dataset.del);return;}
  var f=e.target.closest('[data-fight]');
  if(f)openFight(+f.dataset.fight);});
 
@@ -386,6 +400,7 @@ function openFight(i){
  document.getElementById('fightSub').textContent=metaCat(m)+(diffOf(m)?' '+diffOf(m)+' - '+DIFF_LABEL[diffOf(m)]:'')+' · '+(m.zone?m.zone+' · ':'')+
   'uploaded by '+(m.player||'Unknown')+(jobLabel(m)?' ('+jobLabel(m)+')':'')+' · '+when(m)+
   ' · kill '+fmtT(m.duration)+' · total '+fmtN(m.total_dps)+' DPS';
+ document.getElementById('fightDelete').innerHTML=deleteBtn(i);
  var body=document.getElementById('fightBody');
  if(sampleMode||!m.id||String(m.id).indexOf('sample')==0){
   body.innerHTML='<div class="panel"><p class="note">Sample entry — no real fight file behind it. '+
@@ -585,6 +600,127 @@ document.getElementById('downloadConfig').onclick=function(){
  setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},500);
  document.getElementById('betaMsg').textContent=
   'Config downloaded — paste your issued key in, save to addons/battlecoach/data/upload_config.json';};
+
+
+/* ---------- admin delete (same flow/storage as charts.html) ----------
+   Only Darthjohnboy and Stoutheart, server-side whitelist + key check;
+   admins can delete any log. Key prompted locally, kept in memory;
+   only stored in localStorage (same keys as charts.html, so a key
+   remembered there works here) if "Remember delete key" is ticked,
+   and only after a delete with it succeeds. A failed delete clears
+   it. Apps Script sends no CORS headers, so POST is no-cors/opaque;
+   success verified by re-listing and checking the fight is gone. */
+var _delKey=null,_delKeyPlayer=null;
+var DELKEY_STORE='battlecoach_delete_keys',DELKEY_OPTIN='battlecoach_remember_delete_key';
+var DELETE_ADMINS=['Darthjohnboy','Stoutheart'];
+function delStatus(t){var el=document.getElementById('deleteStatus');
+ if(el)el.textContent=t;}
+function delKeysStored(){
+ try{var o=JSON.parse(localStorage.getItem(DELKEY_STORE)||'{}');
+  return (o&&typeof o=='object')?o:{};}catch(e){return{};}
+}
+function delKeyRememberOn(){
+ var box=document.getElementById('rememberdelkey');
+ return !!(box&&box.checked);
+}
+function delKeyUi(){
+ var stored=delKeysStored(),has=Object.keys(stored).length>0,optin=false;
+ try{optin=localStorage.getItem(DELKEY_OPTIN)=='1';}catch(e){}
+ var box=document.getElementById('rememberdelkey');
+ if(box)box.checked=optin||has;
+ var btn=document.getElementById('cleardelkey');
+ if(btn)btn.style.display=has?'':'none';
+}
+function delKeyClearAll(){
+ try{localStorage.removeItem(DELKEY_STORE);
+  localStorage.removeItem(DELKEY_OPTIN);}catch(e){}
+ _delKey=null;_delKeyPlayer=null;
+ var box=document.getElementById('rememberdelkey');
+ if(box)box.checked=false;
+ delKeyUi();
+}
+function delKeyForget(player){
+ var stored=delKeysStored();
+ if(stored[player]){delete stored[player];
+  try{if(Object.keys(stored).length)
+    localStorage.setItem(DELKEY_STORE,JSON.stringify(stored));
+   else localStorage.removeItem(DELKEY_STORE);}catch(e){}}
+ if(_delKeyPlayer==player){_delKey=null;_delKeyPlayer=null;}
+ delKeyUi();
+}
+function delKeyRemember(player,key){
+ if(!delKeyRememberOn())return;
+ var stored=delKeysStored();stored[player]=key;
+ try{localStorage.setItem(DELKEY_STORE,JSON.stringify(stored));
+  localStorage.setItem(DELKEY_OPTIN,'1');}catch(e){}
+ delKeyUi();
+}
+document.getElementById('rememberdelkey').addEventListener('change',function(){
+ if(this.checked){
+  try{localStorage.setItem(DELKEY_OPTIN,'1');}catch(e){}
+  if(_delKey&&_delKeyPlayer)delKeyRemember(_delKeyPlayer,_delKey);
+  delStatus('Delete key will be remembered on this browser after your next successful delete.');
+ }else{
+  delKeyClearAll();
+  delStatus('Remembered delete key cleared from this browser.');
+ }
+ delKeyUi();
+});
+document.getElementById('cleardelkey').addEventListener('click',function(){
+ delKeyClearAll();
+ delStatus('Remembered delete key cleared from this browser.');
+});
+delKeyUi();
+function deleteFight(i){
+ var m=metas[i];if(!m||!m.id)return;
+ if(!confirm('Delete this fight?\n'+(m.player||'')+' - '+(m.target||'Fight')+
+   ' ('+when(m)+')\nAdmin delete: Darthjohnboy / Stoutheart only. It goes to Drive trash.'))return;
+ var stored=delKeysStored(),admin=null,key=null;
+ for(var j=0;j<DELETE_ADMINS.length;j++){
+  if(stored[DELETE_ADMINS[j]]){admin=DELETE_ADMINS[j];key=stored[admin];break;}
+ }
+ if(!key&&_delKey&&DELETE_ADMINS.indexOf(_delKeyPlayer)>=0){
+  admin=_delKeyPlayer;key=_delKey;
+ }
+ if(!key){
+  admin=prompt('Admin player deleting this log (Darthjohnboy or Stoutheart):',
+   'Darthjohnboy');
+  if(!admin)return;
+  admin=admin.trim();
+  var match=DELETE_ADMINS.filter(function(a){
+   return a.toLowerCase()==admin.toLowerCase();})[0];
+  if(!match){delStatus('Delete denied: '+admin+
+   ' is not a delete admin (Darthjohnboy / Stoutheart only).');return;}
+  admin=match;
+  key=prompt('Admin key for '+admin+
+   (delKeyRememberOn()?' (will be remembered on this browser if the delete succeeds):'
+    :' (kept in memory only, this page load):'));
+  if(!key)return;
+ }
+ _delKey=key;_delKeyPlayer=admin;
+ delStatus('Deleting...');
+ fetch(API_URL,{method:'POST',mode:'no-cors',
+  headers:{'Content-Type':'text/plain'},
+  body:JSON.stringify({type:'battlecoach_delete',player:admin,
+   key:key,id:m.id})})
+ .then(function(){
+  return new Promise(function(r){setTimeout(r,1500);});
+ }).then(function(){return jsonp({fights:'1'});})
+ .then(function(data){
+  var gone=data&&Array.isArray(data.fights)&&
+   !data.fights.some(function(f){return f.id==m.id;});
+  if(gone){delKeyRemember(admin,key);
+   delStatus('Deleted '+(m.player||'')+' - '+(m.target||'fight')+'.'+
+    (delKeyRememberOn()?' Admin key remembered on this browser.':''));
+   document.getElementById('fightDelete').innerHTML='';
+   document.getElementById('fightBody').innerHTML=
+    '<div class="panel"><p class="note">Fight deleted.</p></div>';
+   applyData(data.fights,false,data.fights.length+' live beta fight(s) loaded.');
+  }else{delKeyForget(admin);
+   delStatus('Delete failed - wrong admin key, or receiver not redeployed yet. Key cleared, try again.');
+  }
+ }).catch(function(e){delStatus('Delete failed: '+e.message);});
+}
 
 /* ---------- load ---------- */
 function applyData(list,sample,statusText){
