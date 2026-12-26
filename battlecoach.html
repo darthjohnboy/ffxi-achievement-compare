@@ -475,7 +475,7 @@ function renderFight(F,m){
  var tl=(F.events&&F.events.length?F.events:(F.timeline||[])).slice()
   .sort(function(a,b){return ((a&&a.at)||0)-((b&&b.at)||0);});
  if(tl.length){
-  var KIND={ws:'Weapon Skill',skillchain:'Skillchain',mechanic:'Mechanic',death:'Death',spike:'Damage spike',
+  var KIND={ws:'Weapon Skill',ja:'Job Ability',skillchain:'Skillchain',mechanic:'Mechanic',death:'Death',spike:'Damage spike',
    dispel:'Dispel',silence:'Silence',stun:'Stun',phase:'Phase',buff:'Buff',
    debuff:'Debuff',hate:'Hate',heal:'Heal',cast:'Cast',ready:'Readies'};
   h+='<div class="panel"><h2>Timeline</h2><table><thead><tr><th>Time</th><th>Event</th>'+

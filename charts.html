@@ -408,7 +408,7 @@ function timelineHtml(){
   h+='<tr><td>'+esc(p.name)+'</td><td>'+(g.length?g.join(', '):'none')+'</td></tr>';});
  var tf=window._tlFilter||'all';
  h+='</table><h3>Mechanic timeline</h3><p>'+
-  ['all','mechanic','ws','skillchain','death','spike'].map(function(k){
+  ['all','mechanic','ws','ja','skillchain','death','spike'].map(function(k){
    return '<button onclick="window._tlFilter=\''+k+'\';render()"'+
     (tf==k?' style="color:#fff;border-color:#7ec8f7"':'')+'>'+k+'</button>';}).join(' ')+'</p>'+
   '<table><tr><th>At</th><th>Kind</th><th>Who</th><th>Detail</th><th>Amount</th></tr>';
