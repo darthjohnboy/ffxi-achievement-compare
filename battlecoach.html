@@ -243,20 +243,20 @@ function dedupeById(rows){
   if(id!=null&&id!==''){if(seen[id]){hidden++;return;}seen[id]=1;}
   kept.push(r);});
  return{rows:kept,hidden:hidden};}
-function groupKeyOf(m){return normTarget(m&&m.target)+'|'+metaCat(m);}
+function groupKeyOf(m){return normTarget(m&&m.target)+'|'+metaCat(m)+'|'+diffOf(m);}
 function bestMapOf(rows){
  // Best DPS / fastest kill per target+category+difficulty,
  // from deduped non-Other/Exemplar rows only.
  var map={};
  rows.forEach(function(r){if(isTrashCat(r.m))return;
-  var k=groupKeyOf(r.m)+'|'+diffOf(r.m);
+  var k=groupKeyOf(r.m);
   var b=map[k]=map[k]||{dps:0,kill:0};
   b.dps=Math.max(b.dps,dpsOf(r.m));
   var d=durOf(r.m);if(d>0&&(!b.kill||d<b.kill))b.kill=d;});
  return map;}
 function pctOfBest(m,metric,best){
  if(isTrashCat(m))return null;
- var b=best[groupKeyOf(m)+'|'+diffOf(m)];if(!b)return null;
+ var b=best[groupKeyOf(m)];if(!b)return null;
  if(metric=='kill'){var d=durOf(m);return (b.kill&&d)?Math.min(100,Math.round(b.kill*100/d)):null;}
  return b.dps?Math.min(100,Math.round(dpsOf(m)*100/b.dps)):null;}
 
@@ -420,7 +420,7 @@ function renderBoard(){
  var groups={},order=[];
  rows.forEach(function(r){var k=groupKeyOf(r.m);
   if(!groups[k]){groups[k]={key:k,target:String(r.m.target||'Fight'),
-   cat:metaCat(r.m),rows:[]};order.push(groups[k]);}
+   cat:metaCat(r.m),diff:diffOf(r.m),rows:[]};order.push(groups[k]);}
   groups[k].rows.push(r);});
  function rowCmp(a,b){
   if(metric=='kill')return (durOf(a.m)||1e9)-(durOf(b.m)||1e9);
@@ -430,9 +430,9 @@ function renderBoard(){
  order.sort(function(a,b){return rowCmp(a.rows[0],b.rows[0])||
   a.target.localeCompare(b.target);});
  document.getElementById('boardTitle').textContent=
-  cat?cat+' — by target':'Rankings by target + category';
+  cat?cat+' — by target + difficulty':'Rankings by target + category + difficulty';
  document.getElementById('boardSub').textContent=rows.length+' fight(s) in '+
-  order.length+' target group(s) · ranked within each target + category by '+
+  order.length+' target group(s) · ranked within each target + category + difficulty by '+
   (metric=='kill'?'fastest kill':metric=='new'?'newest':'total DPS')+
   ' · % of best is within target + category + difficulty'+
   (metric=='dps'?' · Other/Exemplar excluded from the DPS board':'')+
@@ -445,7 +445,7 @@ function renderBoard(){
    :'No fights match yet. Beta is young — check another category, or view sample data to see how rankings will look.')+'</p>';return;}
  var h='';
  order.forEach(function(g){
-  h+='<h3>'+esc(g.target)+' — '+esc(g.cat)+'</h3>'+
+  h+='<h3>'+esc(g.target)+' \u00b7 '+esc(g.cat)+' \u00b7 '+esc(g.diff||'Untagged')+'</h3>'+
    '<table><thead><tr><th>#</th><th>Character</th><th>Job</th><th>% of best</th>'+
    '<th class="num">Total DPS</th><th class="num hide">Kill</th><th class="hide">When</th><th></th></tr></thead><tbody>';
   h+=g.rows.map(function(r,idx){var m=r.m;

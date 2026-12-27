@@ -70,10 +70,10 @@ Delete asks for the admin DELETE_KEY &mdash; not your per-character upload key, 
 <select id="fightjob" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px"><option value="">All jobs</option></select>
 <select id="fightdiff" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px" title="HTMB/Ambuscade difficulty tag (//coach diff ve|e|n|d|vd)"><option value="">All difficulties</option><option value="VE">VE - Very Easy</option><option value="E">E - Easy</option><option value="N">N - Normal</option><option value="D">D - Difficult</option><option value="VD">VD - Very Difficult</option><option value="none">Untagged</option></select>
 <select id="fightsort" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px">
-<option value="dps" selected>Highest DPS (by target + category)</option><option value="new">Newest first</option><option value="kill">Fastest kill</option><option value="target">Target A-Z</option>
+<option value="dps" selected>Highest DPS (by target + category + difficulty)</option><option value="new">Newest first</option><option value="kill">Fastest kill</option><option value="target">Target A-Z</option>
 <option value="job">Job A-Z</option><option value="player">Player A-Z</option></select>
 <select id="fightgroup" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px">
-<option value="targetcat" selected>Group by target + category</option><option value="none">No grouping</option><option value="target">Group by target</option>
+<option value="targetcat" selected>Group by target + category + difficulty</option><option value="none">No grouping</option><option value="target">Group by target</option>
 <option value="date">Group by date</option><option value="category">Group by category</option>
 <option value="job">Group by job</option><option value="player">Group by player</option></select>
 <label class="note"><input type="checkbox" id="showtrash"> Show Other/Exemplar (never on DPS sort)</label></p>
@@ -150,20 +150,20 @@ function dedupeRows(rows){
   if(better){kept[kept.indexOf(prev)]=r;byKey[k]=r;}
  });
  return{rows:kept,hidden:hidden};}
-function groupKeyOf(m){return normTarget(m&&m.target)+'|'+metaCat(m);}
+function groupKeyOf(m){return normTarget(m&&m.target)+'|'+metaCat(m)+'|'+diffOf(m);}
 function bestMapOf(rows){
  // Best DPS / fastest kill per target+category+difficulty,
  // from deduped non-Other/Exemplar rows only.
  var map={};
  rows.forEach(function(r){if(isTrashCat(r.m))return;
-  var k=groupKeyOf(r.m)+'|'+diffOf(r.m);
+  var k=groupKeyOf(r.m);
   var b=map[k]=map[k]||{dps:0,kill:0};
   b.dps=Math.max(b.dps,dpsOf(r.m));
   var d=durOf(r.m);if(d>0&&(!b.kill||d<b.kill))b.kill=d;});
  return map;}
 function pctOfBest(m,metric,best){
  if(isTrashCat(m))return null;
- var b=best[groupKeyOf(m)+'|'+diffOf(m)];if(!b)return null;
+ var b=best[groupKeyOf(m)];if(!b)return null;
  if(metric=='kill'){var d=durOf(m);return (b.kill&&d)?Math.min(100,Math.round(b.kill*100/d)):null;}
  return b.dps?Math.min(100,Math.round(dpsOf(m)*100/b.dps)):null;}
 
@@ -763,7 +763,7 @@ function renderFightList(){
  document.getElementById('fightstatus').textContent=recent?
   'Recent: last '+rows.length+' upload(s), newest first, all categories and players'+
   (ded.hidden?'; '+ded.hidden+' identical upload(s) hidden':'')+
-  '. Pick a category tab for grouped target + category rankings.':
+  '. Pick a category tab for grouped target + category + difficulty rankings.':
   rows.length+' of '+metas.length+' uploaded fight(s) shown'+
   (sort=='dps'?' (Other/Exemplar excluded from DPS board)':'')+
   (ded.hidden?'; '+ded.hidden+' duplicate multibox upload(s) hidden':'')+
@@ -797,7 +797,7 @@ function renderFightList(){
    group=='player'?String(r.m.player||'Unknown'):
    (num(r.m.started)>0?new Date(num(r.m.started)*1000).toLocaleDateString():'Unknown date');
   var label=group=='targetcat'
-   ?String(r.m.target||'Fight')+' \u2014 '+metaCat(r.m):k;
+   ?String(r.m.target||'Fight')+' \u00b7 '+metaCat(r.m)+' \u00b7 '+(diffOf(r.m)||'Untagged'):k;
   if(!groups[k]){groups[k]={label:label,rows:[]};order.push(groups[k]);}
   groups[k].rows.push(r);});
  if(group=='targetcat'){
