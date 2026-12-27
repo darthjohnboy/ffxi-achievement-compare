@@ -63,6 +63,13 @@
  * questions + answers via the script cache. Needs Script
  * Property ASKBRUNO_TOKEN set (value held by Bruno + the
  * PC helper config, never in this file). See askQuestion.
+ * CLAN BETA (2026-12-27): clan helpers hold NO master token.
+ * They post questions with their own KEY_<player> and fetch
+ * ONLY their own answers with player+key. Question fetch,
+ * answer post and chat-send slots stay master-token only.
+ * Per-player caps: max 3 pending, min 5s between questions,
+ * max 100 questions/day (drafts count). Revoke a player by
+ * deleting their KEY_<player> Script Property.
  */
 
 var FORM_ID = '1oFK68D6n_kTSVLCo3uTunlsIs7r_w0YB84jMJYOh8Zo';
@@ -86,7 +93,8 @@ function doGet(e) {
   else if (params.askpending) result = askPending();
   else if (params.ask) result = askGet(params.ask, params.token);
   else if (params.askanswer) result =
-    askGetAnswer(params.askanswer, params.token);
+    askGetAnswer(params.askanswer, params.token,
+                 params.player, params.key);
   else result = buildPlayersJson();
   var json = JSON.stringify(result);
   var out;
@@ -297,6 +305,12 @@ function doPost(e) {
     }
     if (body && body.type === 'askbruno_answer') {
       return askAnswer(body);
+    }
+    if (body && body.type === 'askbruno_get_answer') {
+      // Clan answer fetch: player+key in the POST body so the
+      // key never rides in a URL. Own answers only.
+      return jsonOut(askGetAnswer(body.id, '', body.player,
+                                  body.key));
     }
     if (!body || body.type !== 'battlecoach_fight') {
       return jsonOut({ok: false, error: 'unknown type'});
@@ -509,22 +523,43 @@ function deleteFight(body) {
 // ---- AskBruno mailbox (added 2026-12-26) ----
 // In-game //ask questions land here; Bruno's wake hook polls
 // ?askpending=1 (ids only, no content), fetches the question
-// with the mailbox token, and POSTs the answer back. The PC
-// helper polls ?askanswer=<id> with the same token.
+// with the mailbox token, and POSTs the answer back.
 //   POST {type:'askbruno_question', player, key, id, question,
 //         job, zone, target}   key checked like syncs/fights
 //   POST {type:'askbruno_answer', token, id, answer}
+//        MASTER TOKEN ONLY (Bruno posting answers / chat slots)
+//   POST {type:'askbruno_get_answer', player, key, id}
+//        clan fetch: own answer only, key checked
 //   GET ?askpending=1          -> {pending:[{id,player,at}]}
 //   GET ?ask=<id>&token=...    -> {ok, question:{...}}
-//   GET ?askanswer=<id>&token=... -> {ok, answer} | pending
-// Token: Script Property ASKBRUNO_TOKEN (never in this file).
-// Storage is the script cache (6h TTL): a mailbox, not an archive.
+//        MASTER TOKEN ONLY (clan keys cannot fetch questions)
+//   GET ?askanswer=<id>&token=...            owner fetch
+//   GET ?askanswer=<id>&player=..&key=..     clan own fetch
+// Chat-send slots (id 'chattell-<player>') are master-token
+// only in both directions: clan keys can never read, post
+// or ack them. Token: Script Property ASKBRUNO_TOKEN (never
+// in this file). Storage is the script cache (6h TTL): a
+// mailbox, not an archive.
+// Clan caps per player (drafts count as questions):
+//   max 3 pending unanswered, min 5s between questions,
+//   max 100 questions per day. Revoke: delete KEY_<player>.
 var ASK_TTL = 21600;
+var ASK_MAX_PENDING = 3;
+var ASK_MIN_INTERVAL_MS = 5000;
+var ASK_DAILY_CAP = 100;
 
 function askTokenOk(token) {
   var expected = PropertiesService.getScriptProperties()
     .getProperty('ASKBRUNO_TOKEN');
   return !!expected && !!token && String(token) === expected;
+}
+
+function askPlayerKeyOk(player, key) {
+  player = String(player || '').trim();
+  if (!/^[A-Za-z][A-Za-z0-9]{1,30}$/.test(player)) return false;
+  var expected = PropertiesService.getScriptProperties()
+    .getProperty('KEY_' + player);
+  return !!expected && !!key && String(key) === expected;
 }
 
 function askPendingIds(c) {
@@ -555,6 +590,48 @@ function askQuestion(body) {
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
+    // Duplicate re-post of the same id is a no-op success and
+    // does not count against the caps.
+    if (c.get('ASK_Q_' + id)) return jsonOut({ok: true, id: id,
+                                              duplicate: true});
+    // Per-player caps. Pending = unanswered questions of this
+    // player in the pending list. Rate state lives in Script
+    // Properties (ASK_RATE_<player> = day|count|lastMs) so the
+    // daily cap survives cache expiry; one small write per
+    // accepted question, clan scale only.
+    var pendingIds = askPendingIds(c);
+    var mine = 0;
+    for (var pi = 0; pi < pendingIds.length; pi++) {
+      if (c.get('ASK_A_' + pendingIds[pi])) continue;
+      var praw = c.get('ASK_Q_' + pendingIds[pi]);
+      if (!praw) continue;
+      try {
+        if (JSON.parse(praw).player === player) mine++;
+      } catch (e) {}
+    }
+    if (mine >= ASK_MAX_PENDING) {
+      return jsonOut({ok: false, error: 'too many pending ' +
+        'questions (max ' + ASK_MAX_PENDING +
+        ') - wait for Bruno to answer'});
+    }
+    var props = PropertiesService.getScriptProperties();
+    var today = new Date().toISOString().slice(0, 10);
+    var rate = String(props.getProperty('ASK_RATE_' + player) || '')
+      .split('|');
+    var count = rate[0] === today ? (Number(rate[1]) || 0) : 0;
+    var lastMs = Number(rate[2]) || 0;
+    var nowMs = Date.now();
+    if (nowMs - lastMs < ASK_MIN_INTERVAL_MS) {
+      return jsonOut({ok: false, error: 'slow down - one ' +
+        'question every ' + (ASK_MIN_INTERVAL_MS / 1000) +
+        ' seconds'});
+    }
+    if (count >= ASK_DAILY_CAP) {
+      return jsonOut({ok: false, error: 'daily AskBruno cap ' +
+        'reached (' + ASK_DAILY_CAP + '/day) - try tomorrow'});
+    }
+    props.setProperty('ASK_RATE_' + player,
+      today + '|' + (count + 1) + '|' + nowMs);
     var entry = {
       id: id, player: player, question: question,
       job: String(body.job || '').slice(0, 24),
@@ -565,7 +642,7 @@ function askQuestion(body) {
     c.put('ASK_Q_' + id, JSON.stringify(entry), ASK_TTL);
     var ids = askPendingIds(c).filter(function(x) { return x !== id; });
     ids.push(id);
-    if (ids.length > 20) ids = ids.slice(ids.length - 20);
+    if (ids.length > 100) ids = ids.slice(ids.length - 100);
     c.put('ASK_PENDING', JSON.stringify(ids), ASK_TTL);
     return jsonOut({ok: true, id: id});
   } finally {
@@ -591,6 +668,18 @@ function askAnswer(body) {
   lock.waitLock(30000);
   try {
     c.put('ASK_A_' + id, answer, ASK_TTL);
+    // Stamp the owning player (from the question) so clan
+    // player+key fetches can prove ownership. Chat-send
+    // slots have no question, hence no owner, hence clan
+    // keys can never read them.
+    var qraw = c.get('ASK_Q_' + id);
+    if (qraw) {
+      try {
+        var owner = JSON.parse(qraw).player;
+        if (owner) c.put('ASK_AOWNER_' + id, String(owner),
+                         ASK_TTL);
+      } catch (e) {}
+    }
     var ids = askPendingIds(c).filter(function(x) { return x !== id; });
     c.put('ASK_PENDING', JSON.stringify(ids), ASK_TTL);
     return jsonOut({ok: true, id: id});
@@ -628,9 +717,39 @@ function askGet(id, token) {
   catch (e) { return {ok: false, error: 'no such question'}; }
 }
 
-function askGetAnswer(id, token) {
-  if (!askTokenOk(token)) return {ok: false, error: 'token rejected'};
-  if (!/^[A-Za-z0-9-]{8,80}$/.test(String(id || ''))) {
+function askGetAnswer(id, token, player, key) {
+  id = String(id || '');
+  // Chat-send slots: master token only, no exceptions.
+  var isChatSlot = id.indexOf('chattell-') === 0;
+  if (!askTokenOk(token)) {
+    // Clan path: valid player key AND the answer belongs to
+    // that player. Anything else is denied without revealing
+    // whether an answer exists.
+    if (isChatSlot || !askPlayerKeyOk(player, key)) {
+      return {ok: false, error: 'key rejected'};
+    }
+    var cc = scriptCache();
+    var owner = cc && cc.get('ASK_AOWNER_' + id);
+    if (!owner) {
+      // No owner stamp: either still pending, expired, or not
+      // a clan-readable answer. If the question itself is
+      // theirs and unanswered, say pending; else deny.
+      var qraw = cc && cc.get('ASK_Q_' + id);
+      if (qraw) {
+        try {
+          if (JSON.parse(qraw).player ===
+              String(player).trim()) {
+            return {ok: false, error: 'pending'};
+          }
+        } catch (e) {}
+      }
+      return {ok: false, error: 'key rejected'};
+    }
+    if (owner !== String(player).trim()) {
+      return {ok: false, error: 'key rejected'};
+    }
+  }
+  if (!/^[A-Za-z0-9-]{8,80}$/.test(id)) {
     return {ok: false, error: 'bad id'};
   }
   var c = scriptCache();
