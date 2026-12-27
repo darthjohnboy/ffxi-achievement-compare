@@ -68,7 +68,9 @@
  * ONLY their own answers with player+key. Question fetch,
  * answer post and chat-send slots stay master-token only.
  * Per-player caps: max 3 pending, min 5s between questions,
- * max 100 questions/day (drafts count). Revoke a player by
+ * max 20 questions/day for clan players (drafts count;
+ * John's Darthjohnboy/Darksyn/Palisia exempt from daily cap).
+ * Revoke a player by
  * deleting their KEY_<player> Script Property.
  */
 
@@ -542,11 +544,16 @@ function deleteFight(body) {
 // mailbox, not an archive.
 // Clan caps per player (drafts count as questions):
 //   max 3 pending unanswered, min 5s between questions,
-//   max 100 questions per day. Revoke: delete KEY_<player>.
+//   max 20 questions per day. John's own characters
+//   (Darthjohnboy/Darksyn/Palisia) are exempt from the
+//   daily cap only. Revoke: delete KEY_<player>.
 var ASK_TTL = 21600;
 var ASK_MAX_PENDING = 3;
 var ASK_MIN_INTERVAL_MS = 5000;
-var ASK_DAILY_CAP = 100;
+var ASK_DAILY_CAP = 20;
+var ASK_DAILY_EXEMPT = {
+  Darthjohnboy: true, Darksyn: true, Palisia: true
+};
 
 function askTokenOk(token) {
   var expected = PropertiesService.getScriptProperties()
@@ -626,7 +633,7 @@ function askQuestion(body) {
         'question every ' + (ASK_MIN_INTERVAL_MS / 1000) +
         ' seconds'});
     }
-    if (count >= ASK_DAILY_CAP) {
+    if (!ASK_DAILY_EXEMPT[player] && count >= ASK_DAILY_CAP) {
       return jsonOut({ok: false, error: 'daily AskBruno cap ' +
         'reached (' + ASK_DAILY_CAP + '/day) - try tomorrow'});
     }
