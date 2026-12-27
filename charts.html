@@ -677,21 +677,31 @@ function fightWhen(m){m=obj(m);
  return (d&&isFinite(d.getTime()))?d.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'})+' '+d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}):'';
 }
 
-var CATEGORIES=['All','Ambuscade','Dynamis Divergence','Geas Fete','High Tier BF','Limbus','Master Trials','Odyssey','Omen','Sortie','Exemplar','Other'];
+var CATEGORIES=['Recent','Ambuscade','Dynamis Divergence','Geas Fete','High Tier BF','Limbus','Master Trials','Odyssey','Omen','Sortie','Exemplar','Other'];
 var DIFF_LABEL={VE:'Very Easy',E:'Easy',N:'Normal',D:'Difficult',VD:'Very Difficult'};
 function diffOf(x){var d=x&&x.difficulty;return DIFF_LABEL[d]?d:'';}
 function diffBadge(x){var d=diffOf(x);return d?' <span class="dps" title="Difficulty: '+DIFF_LABEL[d]+'">['+d+']</span>':'';}
-var curCat='All';
+var curCat='Recent';
 function metaCat(m){var c=obj(m).category;
  var legacy={'Aeonics':'Geas Fete','HTMB':'High Tier BF','Domain':'Other','Other/EP':'Other'};
  if(legacy[c])return legacy[c];
  return KNOWN_CATS.indexOf(c)>=0?c:'Other';}
+function dedupeById(rows){
+ // Recent shows uploads as they came (multibox duplicates kept);
+ // only a literally identical upload id is collapsed.
+ var seen={},kept=[],hidden=0;
+ rows.forEach(function(r){
+  var id=obj(r.m).id;
+  if(id!=null&&id!==''){if(seen[id]){hidden++;return;}seen[id]=1;}
+  kept.push(r);});
+ return{rows:kept,hidden:hidden};}
 function buildCatTabs(){
  var deduped=dedupeRows(arr(window._fightMetas).map(function(m,i){return{m:m,i:i};})).rows;
  var counts={};deduped.forEach(function(r){
   counts[metaCat(r.m)]=(counts[metaCat(r.m)]||0)+1;});
+ var recentN=Math.min(10,dedupeById(arr(window._fightMetas).map(function(m,i){return{m:m,i:i};})).rows.length);
  var h='';CATEGORIES.forEach(function(c){
-  var n=c=='All'?deduped.length:(counts[c]||0);
+  var n=c=='Recent'?recentN:(counts[c]||0);
   h+='<button data-cat="'+esc(c)+'" class="'+(curCat==c?'on':'')+'">'+
    esc(c)+' ('+n+')</button>';});
  document.getElementById('cattabs').innerHTML=h;
@@ -726,35 +736,40 @@ function renderFightList(){
  var sort=document.getElementById('fightsort').value;
  var group=document.getElementById('fightgroup').value;
  var showTrash=document.getElementById('showtrash').checked;
+ var recent=curCat=='Recent';
  var rows=metas.map(function(m,i){return{m:m,i:i};}).filter(function(r){
-  if(curCat!='All'&&metaCat(r.m)!=curCat)return false;
+  if(!recent&&metaCat(r.m)!=curCat)return false;
   // Other/Exemplar never appear on the DPS board; otherwise
-  // they show only via their category tab or the checkbox.
-  if(sort=='dps'&&isTrashCat(r.m))return false;
-  if(curCat=='All'&&sort!='dps'&&!showTrash&&isTrashCat(r.m))return false;
+  // they show only via their category tab, the checkbox, or
+  // Recent (last 10 uploads, every category).
+  if(!recent&&sort=='dps'&&isTrashCat(r.m))return false;
   if(player&&r.m.player!=player)return false;
   if(job&&metaJobs(r.m).indexOf(job)<0)return false;
   if(diff=='none'&&diffOf(r.m))return false;
   if(diff&&diff!='none'&&diffOf(r.m)!=diff)return false;
   if(q&&(String(r.m.target||'')+' '+String(r.m.zone||'')+' '+String(r.m.player||'')+' '+metaCat(r.m)+' '+diffOf(r.m)+' '+(DIFF_LABEL[diffOf(r.m)]||'')+' '+jobLabel(r.m)+' '+arr(r.m.party_jobs).map(function(p){p=obj(p);return String(p.name||'')+' '+jobLabel(p);}).join(' ')).toLowerCase().indexOf(q)<0)return false;
   return true;});
- var ded=dedupeRows(rows);rows=ded.rows;
+ var ded=recent?dedupeById(rows):dedupeRows(rows);rows=ded.rows;
  var best=bestMapOf(dedupeRows(metas.map(function(m,i){return{m:m,i:i};})).rows);
  rows.sort(function(a,b){
+  if(recent)return String(b.m.uploaded_at||'').localeCompare(String(a.m.uploaded_at||''))||num(b.m.started)-num(a.m.started);
   if(sort=='kill')return (durOf(a.m)||1e9)-(durOf(b.m)||1e9);
   if(sort=='dps')return dpsOf(b.m)-dpsOf(a.m);
   if(sort=='target')return String(a.m.target||'').localeCompare(String(b.m.target||''));
   if(sort=='job')return String(a.m.job||'ZZZ').localeCompare(String(b.m.job||'ZZZ'))||String(a.m.player||'').localeCompare(String(b.m.player||''));
   if(sort=='player')return String(a.m.player||'').localeCompare(String(b.m.player||''))||String(a.m.job||'').localeCompare(String(b.m.job||''));
   return String(b.m.uploaded_at||'').localeCompare(String(a.m.uploaded_at||''));});
- document.getElementById('fightstatus').textContent=
+ if(recent)rows=rows.slice(0,10);
+ document.getElementById('fightstatus').textContent=recent?
+  'Recent: last '+rows.length+' upload(s), newest first, all categories and players'+
+  (ded.hidden?'; '+ded.hidden+' identical upload(s) hidden':'')+
+  '. Pick a category tab for grouped target + category rankings.':
   rows.length+' of '+metas.length+' uploaded fight(s) shown'+
-  (sort=='dps'?' (Other/Exemplar excluded from DPS board)':
-   (curCat=='All'&&!showTrash?' (Other/Exemplar hidden)':''))+
+  (sort=='dps'?' (Other/Exemplar excluded from DPS board)':'')+
   (ded.hidden?'; '+ded.hidden+' duplicate multibox upload(s) hidden':'')+
   '. % of best is within target + category + difficulty; older total DPS may include double-counted skillchains (fight view shows normalized numbers).';
  if(!rows.length){document.getElementById('fightlist').innerHTML=
-  '<p class="note">No fights match. Pick another category'+(sort=='dps'?', or change sort — Other/Exemplar are excluded from the DPS board':' or show Other/Exemplar')+'.</p>';return;}
+  '<p class="note">'+(recent?(metas.length?'No recent uploads match the current filters.':'No uploads yet. Finish a 45s+ fight with auto-upload on, then Refresh.'):'No fights match. Pick another category'+(sort=='dps'?', or change sort — Other/Exemplar are excluded from the DPS board':''))+ '</p>';return;}
  function rowHtml(r){var m=r.m;
   var tgt=String(m.target||'Fight');
   if(m.session&&/^Exemplar session/.test(tgt))
@@ -770,7 +785,7 @@ function renderFightList(){
    '</td></tr>';}
  var head='<table><thead><tr><th>Character / When</th><th>Category</th><th>Target</th>'+
   '<th>Kill/Session</th><th>Total DPS</th><th>% of best</th><th></th></tr></thead><tbody>';
- if(group=='none'){
+ if(recent||group=='none'){
   document.getElementById('fightlist').innerHTML=head+rows.map(rowHtml).join('')+'</tbody></table>';
   return;}
  var groups={},order=[];
@@ -811,8 +826,8 @@ function loadFightList(){
    return;
   }
   if(!data.fights.length){
-   st.textContent='No uploaded fights yet. Finish a 45s+ fight with auto-upload on, then Refresh.';
-   document.getElementById('fightlist').innerHTML='';
+   window._fightMetas=[];
+   buildCatTabs(); buildPlayerFilter(); buildJobFilter(); renderFightList();
    return;
   }
   window._fightMetas=data.fights.filter(function(m){return m&&typeof m=='object';});

@@ -116,7 +116,7 @@ footer{max-width:1280px;margin:auto;padding:10px 20px 34px;color:#7c8da0;font-si
 <span class="note" id="deleteStatus"></span>
 </div>
 <div class="panel">
-<h2 id="boardTitle">All content</h2>
+<h2 id="boardTitle">Recent uploads</h2>
 <p class="sub" id="boardSub"></p>
 <div id="board"></div>
 </div>
@@ -234,6 +234,15 @@ function dedupeRows(rows){
   if(better){kept[kept.indexOf(prev)]=r;byKey[k]=r;}
  });
  return{rows:kept,hidden:hidden};}
+function dedupeById(rows){
+ // Recent shows uploads as they came (multibox duplicates kept);
+ // only a literally identical upload id is collapsed.
+ var seen={},kept=[],hidden=0;
+ rows.forEach(function(r){
+  var id=obj(r.m).id;
+  if(id!=null&&id!==''){if(seen[id]){hidden++;return;}seen[id]=1;}
+  kept.push(r);});
+ return{rows:kept,hidden:hidden};}
 function groupKeyOf(m){return normTarget(m&&m.target)+'|'+metaCat(m);}
 function bestMapOf(rows){
  // Best DPS / fastest kill per target+category+difficulty,
@@ -321,7 +330,9 @@ function fillFilters(){
  srv.innerHTML='<option value="">All servers</option>'+SERVERS.map(function(s){
   return '<option'+(s==curS?' selected':'')+'>'+esc(s)+'</option>';}).join('');
  var cat=document.getElementById('fCategory'), curC=cat.value;
- cat.innerHTML='<option value="">All content</option>'+CATEGORIES.map(function(c){
+ if(!curC)curC='Recent';
+ var recentN=Math.min(10,dedupeById(metas.map(function(m,i){return{m:m,i:i};})).rows.length);
+ cat.innerHTML='<option value="Recent"'+(curC=='Recent'?' selected':'')+'>Recent ('+recentN+')</option>'+CATEGORIES.map(function(c){
   var n=deduped.filter(function(r){return metaCat(r.m)==c;}).length;
   return '<option value="'+esc(c)+'"'+(c==curC?' selected':'')+'>'+esc(c)+' ('+n+')</option>';}).join('');
  var jobs={}, players={};
@@ -349,7 +360,7 @@ function filtered(){
  var q=(document.getElementById('fSearch').value||'').toLowerCase();
  return metas.map(function(m,i){return{m:m,i:i};}).filter(function(r){
   if(srv&&serverOf(r.m)!=srv)return false;
-  if(cat&&metaCat(r.m)!=cat)return false;
+  if(cat&&cat!='Recent'&&metaCat(r.m)!=cat)return false;
   if(job&&metaJobs(r.m).indexOf(job)<0)return false;
   if(player&&r.m.player!=player)return false;
   if(diff=='none'&&diffOf(r.m))return false;
@@ -363,6 +374,41 @@ function deleteBtn(i){var m=metas[int(i)];
 function renderBoard(){
  var metric=document.getElementById('fMetric').value;
  var cat=document.getElementById('fCategory').value;
+ if(cat=='Recent'){
+  // Landing view: last 10 uploads, newest first, every category
+  // and player, uploads as they came (no multibox dedupe).
+  // Category sections remain the full archive.
+  var dedR=dedupeById(filtered());
+  var rowsR=dedR.rows.sort(function(a,b){
+   return String(b.m.uploaded_at||'').localeCompare(String(a.m.uploaded_at||''))||num(b.m.started)-num(a.m.started);}).slice(0,10);
+  var bestR=bestMapOf(dedupeRows(metas.map(function(m,i){return{m:m,i:i};})).rows);
+  document.getElementById('boardTitle').textContent='Recent uploads';
+  document.getElementById('boardSub').textContent=
+   'Last '+rowsR.length+' upload(s), newest first, all categories and players'+
+   (dedR.hidden?' · '+dedR.hidden+' identical upload(s) hidden':'')+
+   ' · pick a category above (or below) for the full grouped target + category rankings'+
+   (sampleMode?' · SAMPLE DATA (not real uploads)':' · live beta uploads');
+  if(!rowsR.length){document.getElementById('board').innerHTML=
+   '<p class="note">'+(metas.length?'No recent uploads match the current filters.':'No uploads yet. Beta is young — view sample data to see how it will look.')+'</p>';return;}
+  document.getElementById('board').innerHTML=
+   '<table><thead><tr><th>Character</th><th>Category</th><th>Target</th><th>Job</th><th>% of best</th>'+
+   '<th class="num">Total DPS</th><th class="num hide">Kill</th><th class="hide">When</th><th></th></tr></thead><tbody>'+
+   rowsR.map(function(r){var m=r.m;
+    var pct=pctOfBest(m,'dps',bestR);
+    return '<tr><td><a class="charlink" data-char="'+esc(m.player||'')+'">'+esc(m.player||'Unknown')+'</a>'+
+     '<br><span class="note">'+esc(serverOf(m))+'</span>'+
+     (m.session?'<br><span class="dps">[SESSION]</span> <span class="note">kills '+fmtN(m.kills)+' · '+fmtN(m.kills_per_hour)+'/hr · EP '+fmtN(m.ep_per_hour)+'/hr</span>':'')+
+     (m.zone?'<br><span class="note">'+esc(m.zone)+'</span>':'')+'</td>'+
+     '<td>'+esc(metaCat(m))+diffBadge(m)+'</td>'+
+     '<td><strong>'+esc(m.target||'Fight')+'</strong>'+diffBadge(m)+'</td>'+
+     '<td class="job">'+esc(jobLabel(m)||'—')+'</td>'+
+     '<td class="parse"'+(pct==null?'':' style="color:'+parseColor(pct)+'"')+'>'+(pct==null?'—':pct)+'</td>'+
+     '<td class="num dps">'+fmtN(dpsOf(m))+'</td>'+
+     '<td class="num hide">'+fmtT(durOf(m))+'</td>'+
+     '<td class="hide note">'+esc(when(m))+'</td>'+
+     '<td><button class="btn ghost" data-fight="'+int(r.i)+'">View</button>'+deleteBtn(r.i)+'</td></tr>';}).join('')+
+   '</tbody></table>';
+  return;}
  var rows=filtered();
  var trashHidden=0;
  if(metric=='dps'){
