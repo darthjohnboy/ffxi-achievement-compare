@@ -522,14 +522,14 @@ function deleteFight(body) {
   }
 }
 
-// ---- AskBruno mailbox (added 2026-12-26) ----
-// In-game //ask questions land here; Bruno's wake hook polls
+// ---- AskXI mailbox (legacy askbruno_* protocol) ----
+// In-game //ask questions land here; the wake hook polls
 // ?askpending=1 (ids only, no content), fetches the question
 // with the mailbox token, and POSTs the answer back.
 //   POST {type:'askbruno_question', player, key, id, question,
-//         job, zone, target}   key checked like syncs/fights
+//         assistant, job, zone, target}  key checked like syncs
 //   POST {type:'askbruno_answer', token, id, answer}
-//        MASTER TOKEN ONLY (Bruno posting answers / chat slots)
+//        MASTER TOKEN ONLY (posting answers / chat slots)
 //   POST {type:'askbruno_get_answer', player, key, id}
 //        clan fetch: own answer only, key checked
 //   GET ?askpending=1          -> {pending:[{id,player,at}]}
@@ -619,7 +619,7 @@ function askQuestion(body) {
     if (mine >= ASK_MAX_PENDING) {
       return jsonOut({ok: false, error: 'too many pending ' +
         'questions (max ' + ASK_MAX_PENDING +
-        ') - wait for Bruno to answer'});
+        ') - wait for the answer'});
     }
     var props = PropertiesService.getScriptProperties();
     var today = new Date().toISOString().slice(0, 10);
@@ -634,13 +634,16 @@ function askQuestion(body) {
         ' seconds'});
     }
     if (!ASK_DAILY_EXEMPT[player] && count >= ASK_DAILY_CAP) {
-      return jsonOut({ok: false, error: 'daily AskBruno cap ' +
+      return jsonOut({ok: false, error: 'daily AskXI cap ' +
         'reached (' + ASK_DAILY_CAP + '/day) - try tomorrow'});
     }
     props.setProperty('ASK_RATE_' + player,
       today + '|' + (count + 1) + '|' + nowMs);
+    var assistant = String(body.assistant || 'XI');
+    if (!/^[A-Za-z]{2,16}$/.test(assistant)) assistant = 'XI';
     var entry = {
-      id: id, player: player, question: question,
+      id: id, player: player, assistant: assistant,
+      question: question,
       job: String(body.job || '').slice(0, 24),
       zone: String(body.zone || '').slice(0, 60),
       target: String(body.target || '').slice(0, 60),
@@ -706,7 +709,8 @@ function askPending() {
     if (!raw) continue;
     try {
       var q = JSON.parse(raw);
-      out.push({id: q.id, player: q.player, at: q.at});
+      out.push({id: q.id, player: q.player,
+        assistant: q.assistant || 'XI', at: q.at});
     } catch (e) {}
   }
   return {pending: out};
