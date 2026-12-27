@@ -57,7 +57,21 @@
  *     deletes (BC_DELFAIL_) separately.
  *   GET ?fights=1        -> {fights:[{id,player,target,duration,
  *                            started,uploaded_at,total_dps}, ...]}
- *                            newest first (JSONP with &callback=)
+ *                            newest first (JSONP with &callback=).
+ *                            Returns EVERYTHING retention keeps:
+ *                            newest 200 overall, max 50/player
+ *                            (the old list silently truncated to
+ *                            100, hiding retained fights 101-200).
+ *                            The list is cached in CacheService
+ *                            for 60s, chunked under the 100KB
+ *                            per-value limit (a full 200-fight
+ *                            meta list is ~200-400KB), and
+ *                            invalidated on every accepted
+ *                            upload and delete (generation counter
+ *                            BC_FIGHTS_GEN + cache removal), so a
+ *                            new/deleted fight shows at once;
+ *                            60s TTL only bounds staleness if an
+ *                            invalidation is ever missed.
  *   GET ?fight=<id>      -> {fight:{...}, meta:{...}}
  *   POST {type:'battlecoach_delete', player, key, id}
  *     Deletes (trashes) one fight. player is the ADMIN doing the
@@ -85,6 +99,47 @@
  * John's Darthjohnboy/Darksyn/Palisia exempt from daily cap).
  * Revoke a player by
  * deleting their KEY_<player> Script Property.
+ *
+ * AUTH / BLAST RADIUS (P1 hardening): player KEYS are
+ * POST-body only -- no GET handler accepts a key any more
+ * (the old GET ?askanswer=<id>&player=..&key=.. clan fetch
+ * is gone; clan helpers already POST askbruno_get_answer).
+ * ?askpending=1 without the master token returns ONLY
+ * {pending_count:N} (no ids/players/times to scrape); with
+ * the token it returns the full pending list the wake hook
+ * needs. The master TOKEN is still accepted on GET for
+ * ?askpending / ?ask / ?askanswer during transition ONLY,
+ * because the VM wake hook, its worker prompt and the owner
+ * PC helper already call those URLs; POST equivalents
+ * (askbruno_pending / askbruno_get_question, token in body)
+ * exist so each caller can move off URL tokens, after which
+ * GET token acceptance can be dropped in a later version.
+ * JSONP callbacks are honoured only on the public endpoints
+ * (players/fights/fight), never on ask* responses.
+ * TRANSITION ORDER: update the wake hook FIRST to send the
+ * token on ?askpending=1 (the old receiver ignores the extra
+ * parameter and still returns the list, so the new hook works
+ * against both versions), THEN paste+redeploy this receiver.
+ * Redeploying this receiver first leaves the old hook seeing
+ * only pending_count, so it never wakes: questions sit in the
+ * mailbox (6h TTL, nothing lost or marked seen) until the
+ * hook is updated, then they wake normally.
+ *
+ * FUTURE: SPLIT ASKXI INTO ITS OWN DEPLOYMENT. Today sync,
+ * BattleCoach and the AskXI mailbox share one Apps Script
+ * project: one execution quota, one script cache, one lock,
+ * one set of Script Properties, one /exec URL. A public-endpoint
+ * abuse/quota event (fights list, uploads) can therefore
+ * starve the private mailbox, and rotating the mailbox token
+ * or redeploying for BattleCoach touches AskXI too. The fix
+ * is a second Apps Script project containing ONLY the ask*
+ * handlers (own ASKBRUNO_TOKEN + KEY_<player> properties, own
+ * cache/lock/quota, execute-as-me, anyone-access), with the
+ * hook URL, worker prompt and helper receiver_url pointed at
+ * it; keep the ask* handlers here during overlap, then delete
+ * them from this file once every helper has moved. Not done
+ * yet because it needs a new deployment + config change on
+ * every clan helper; this header is the plan of record.
  */
 
 var FORM_ID = '1oFK68D6n_kTSVLCo3uTunlsIs7r_w0YB84jMJYOh8Zo';
@@ -103,14 +158,26 @@ function doGet(e) {
   var callback = (e && e.parameter && e.parameter.callback) || '';
   var params = (e && e.parameter) || {};
   var result;
+  // Public endpoints (JSONP allowed): players, fights, fight.
+  // AskXI endpoints: plain JSON only, master token required
+  // for anything beyond a pending COUNT. Player keys are
+  // never accepted on GET (POST body only) -- a key in a URL
+  // lands in logs/history; clan answer fetch is the POST
+  // askbruno_get_answer type. GET token acceptance here is
+  // transition-only (wake hook / worker / owner helper);
+  // POST equivalents exist for askpending + question fetch.
+  var isAsk = !!(params.askpending || params.ask ||
+                 params.askanswer);
   if (params.fights) result = listFights();
   else if (params.fight) result = getFight(params.fight);
-  else if (params.askpending) result = askPending();
+  else if (params.askpending) result = askPending(params.token);
   else if (params.ask) result = askGet(params.ask, params.token);
   else if (params.askanswer) result =
-    askGetAnswer(params.askanswer, params.token,
-                 params.player, params.key);
+    // Token only: params.key / params.player are ignored on
+    // GET, so a leaked-in-URL player key fetches nothing.
+    askGetAnswer(params.askanswer, params.token, '', '');
   else result = buildPlayersJson();
+  if (isAsk) callback = ''; // never JSONP an ask* response
   var json = JSON.stringify(result);
   var out;
   if (callback) {
@@ -785,6 +852,16 @@ function doPost(e) {
     if (body && body.type === 'askbruno_answer') {
       return askAnswer(body);
     }
+    if (body && body.type === 'askbruno_pending') {
+      // Wake-hook pending list with the token in the POST
+      // body (preferred over GET ?askpending&token=...).
+      return jsonOut(askPending(body.token));
+    }
+    if (body && body.type === 'askbruno_get_question') {
+      // Worker question fetch, token in body (preferred over
+      // GET ?ask=<id>&token=...).
+      return jsonOut(askGet(body.id, body.token));
+    }
     if (body && body.type === 'askbruno_get_answer') {
       // Clan answer fetch: player+key in the POST body so the
       // key never rides in a URL. Own answers only.
@@ -915,6 +992,7 @@ function doPost(e) {
       props.setProperty('BC_RATE_' + player,
         today + '|' + (count + 1));
       pruneFights(folder);
+      invalidateFightListCache();
       return jsonOut({ok: true, id: file.getId()});
     } finally {
       lock.releaseLock();
@@ -964,27 +1042,150 @@ function pruneFights(folder) {
   }
 }
 
-// Metadata for every stored fight, newest first. Meta lives in the
-// file description so listing never parses fight bodies.
-// Deliberately tolerant: fights stored before upload validation
-// existed (legacy categories, odd durations) must keep listing.
+/* ---- fight-list cache ----
+ * ?fights=1 is the site's hot path and Drive folder scans
+ * are slow, so the finished list JSON is cached for
+ * BC_FIGHTS_CACHE_TTL seconds. A full list (200 fights with
+ * party_jobs meta) is roughly 200-400KB, over the 100KB
+ * CacheService per-value limit, so the JSON string is split
+ * into BC_FIGHTS_CHUNK_CHARS chunks: BC_FIGHTS_LIST (manifest
+ * {gen, chunks, count}) + BC_FIGHTS_LIST_0..n-1. 80000 chars
+ * stays under 100KB even with multi-byte characters in
+ * names/zones. Any missing/corrupt chunk = cache miss and a
+ * rebuild from Drive; cache write failures are swallowed
+ * (serve uncached rather than fail the list).
+ * Invalidation: accepted uploads and deletes bump the
+ * BC_FIGHTS_GEN Script Property and remove the cached keys.
+ * The generation check also closes the rebuild race: a list
+ * rebuild that started before an upload caches under the old
+ * generation, so the next read sees the mismatch and
+ * rebuilds instead of serving the stale list for the TTL. */
+var BC_FIGHTS_CACHE_TTL = 60; // seconds
+var BC_FIGHTS_CHUNK_CHARS = 80000;
+var BC_FIGHTS_CACHE_KEY = 'BC_FIGHTS_LIST';
+var BC_FIGHTS_GEN_PROP = 'BC_FIGHTS_GEN';
+
+function fightListGeneration() {
+  try {
+    return Number(PropertiesService.getScriptProperties()
+      .getProperty(BC_FIGHTS_GEN_PROP)) || 0;
+  } catch (e) { return 0; }
+}
+
+function invalidateFightListCache() {
+  try {
+    var props = PropertiesService.getScriptProperties();
+    props.setProperty(BC_FIGHTS_GEN_PROP,
+      String(fightListGeneration() + 1));
+  } catch (e) {}
+  var c = scriptCache();
+  if (!c) return;
+  try {
+    var keys = [BC_FIGHTS_CACHE_KEY];
+    var manifest = null;
+    try { manifest = JSON.parse(c.get(BC_FIGHTS_CACHE_KEY) || 'null'); }
+    catch (e) {}
+    var n = manifest && Number(manifest.chunks) || 0;
+    for (var i = 0; i < n; i++) {
+      keys.push(BC_FIGHTS_CACHE_KEY + '_' + i);
+    }
+    if (c.removeAll) c.removeAll(keys);
+    else if (c.remove) keys.forEach(function(k) { c.remove(k); });
+  } catch (e) {}
+}
+
+function readFightListCache(gen) {
+  var c = scriptCache();
+  if (!c) return null;
+  try {
+    var manifest = JSON.parse(c.get(BC_FIGHTS_CACHE_KEY) || 'null');
+    if (!manifest || manifest.gen !== gen ||
+        !(manifest.chunks >= 1)) return null;
+    var parts = [];
+    for (var i = 0; i < manifest.chunks; i++) {
+      var chunk = c.get(BC_FIGHTS_CACHE_KEY + '_' + i);
+      if (chunk === null || chunk === undefined) return null;
+      parts.push(chunk);
+    }
+    var parsed = JSON.parse(parts.join(''));
+    return (parsed && Array.isArray(parsed.fights)) ? parsed : null;
+  } catch (e) { return null; }
+}
+
+function writeFightListCache(gen, result) {
+  var c = scriptCache();
+  if (!c) return;
+  try {
+    var json = JSON.stringify(result);
+    var chunks = Math.max(1,
+      Math.ceil(json.length / BC_FIGHTS_CHUNK_CHARS));
+    for (var i = 0; i < chunks; i++) {
+      c.put(BC_FIGHTS_CACHE_KEY + '_' + i,
+        json.slice(i * BC_FIGHTS_CHUNK_CHARS,
+                   (i + 1) * BC_FIGHTS_CHUNK_CHARS),
+        BC_FIGHTS_CACHE_TTL);
+    }
+    // Manifest last: a reader mid-write sees the old/absent
+    // manifest, never a manifest pointing at unwritten chunks
+    // (and the generation check rejects a torn mix anyway).
+    c.put(BC_FIGHTS_CACHE_KEY, JSON.stringify(
+      {gen: gen, chunks: chunks, count: result.fights.length}),
+      BC_FIGHTS_CACHE_TTL);
+  } catch (e) {}
+}
+
+// Metadata for every retained fight, newest first. Meta lives
+// in the file description so listing never parses fight
+// bodies. Deliberately tolerant: fights stored before upload
+// validation existed (legacy categories, odd durations) must
+// keep listing. The list applies the SAME caps retention
+// enforces (newest FIGHT_KEEP overall, FIGHT_KEEP_PER_PLAYER
+// per player) without trashing anything, so what lists is
+// exactly what retention keeps even before the next upload
+// prunes an over-full folder. (Previously this truncated to
+// 100, hiding retained fights 101-200 from the site.)
 function listFights() {
+  var gen = fightListGeneration();
+  var cached = readFightListCache(gen);
+  if (cached) return cached;
   var folder = fightFolder(false);
   if (!folder) return {fights: []};
-  var out = [];
+  var entries = [];
   var it = folder.getFiles();
   while (it.hasNext()) {
     var f = it.next();
     var meta = {};
     try { meta = JSON.parse(f.getDescription() || '{}'); } catch (e) {}
     meta.id = f.getId();
-    out.push(meta);
+    var owner = meta.player || '';
+    if (!owner) {
+      var m = /^fight_\d+_([A-Za-z][A-Za-z0-9]*)_/
+        .exec(f.getName() || '');
+      owner = m ? m[1] : '';
+    }
+    entries.push({meta: meta, owner: owner,
+                  created: f.getDateCreated().getTime()});
   }
-  out.sort(function(a, b) {
-    return String(b.uploaded_at || '').localeCompare(
-      String(a.uploaded_at || ''));
+  entries.sort(function(a, b) {
+    var byUploaded = String(b.meta.uploaded_at || '')
+      .localeCompare(String(a.meta.uploaded_at || ''));
+    return byUploaded || (b.created - a.created);
   });
-  return {fights: out.slice(0, 100)};
+  var out = [];
+  var perPlayer = {};
+  for (var i = 0; i < entries.length &&
+       out.length < FIGHT_KEEP; i++) {
+    var owner2 = entries[i].owner;
+    var n = perPlayer[owner2] || 0;
+    // Mirror pruneFights: unknown-owner files are not
+    // per-player capped, only globally capped.
+    if (owner2 && n >= FIGHT_KEEP_PER_PLAYER) continue;
+    perPlayer[owner2] = n + 1;
+    out.push(entries[i].meta);
+  }
+  var result = {fights: out};
+  writeFightListCache(gen, result);
+  return result;
 }
 
 function getFight(id) {
@@ -1073,6 +1274,7 @@ function deleteFight(body) {
     var meta = {};
     try { meta = JSON.parse(file.getDescription() || '{}'); } catch (e) {}
     file.setTrashed(true);
+    invalidateFightListCache();
     return jsonOut({ok: true, deleted: id, owner: meta.player || null,
                     deleted_by: player});
   } finally {
@@ -1082,19 +1284,25 @@ function deleteFight(body) {
 
 // ---- AskXI mailbox (legacy askbruno_* protocol) ----
 // In-game //ask questions land here; the wake hook polls
-// ?askpending=1 (ids only, no content), fetches the question
-// with the mailbox token, and POSTs the answer back.
+// ?askpending=1 WITH the mailbox token (ids only, no
+// content; unauthenticated polls get a count only), fetches
+// the question with the token, and POSTs the answer back.
 //   POST {type:'askbruno_question', player, key, id, question,
 //         assistant, job, zone, target}  key checked like syncs
 //   POST {type:'askbruno_answer', token, id, answer}
 //        MASTER TOKEN ONLY (posting answers / chat slots)
 //   POST {type:'askbruno_get_answer', player, key, id}
 //        clan fetch: own answer only, key checked
-//   GET ?askpending=1          -> {pending:[{id,player,at}]}
+//   GET ?askpending=1&token=.. -> {pending:[{id,player,at}],
+//        pending_count}  MASTER TOKEN ONLY for the list;
+//        without/with a wrong token: {pending_count:N} only
+//   POST {type:'askbruno_pending', token}    same, preferred
 //   GET ?ask=<id>&token=...    -> {ok, question:{...}}
 //        MASTER TOKEN ONLY (clan keys cannot fetch questions)
+//   POST {type:'askbruno_get_question', token, id}  preferred
 //   GET ?askanswer=<id>&token=...            owner fetch
-//   GET ?askanswer=<id>&player=..&key=..     clan own fetch
+//   (NO GET player-key fetch: clan own-answer fetch is the
+//   POST askbruno_get_answer type only.)
 // Chat-send slots (id 'chattell-<player>') are master-token
 // only in both directions: clan keys can never read, post
 // or ack them. Token: Script Property ASKBRUNO_TOKEN (never
@@ -1256,9 +1464,20 @@ function askAnswer(body) {
   }
 }
 
-function askPending() {
+// Pending list is master-token only: ids + player names +
+// timestamps are exactly what an unauthenticated scraper
+// would harvest to target/track clan players. Without a
+// valid token this returns ONLY {pending_count:N} -- enough
+// to know the mailbox is alive, nothing to leak. The wake
+// hook must send the token (GET transition / POST preferred)
+// or it will never see ids and never wake; see the header
+// transition order before deploying.
+function askPending(token) {
   var c = scriptCache();
-  if (!c) return {pending: []};
+  if (!c) {
+    return askTokenOk(token) ? {pending: [], pending_count: 0}
+                             : {pending_count: 0};
+  }
   var out = [];
   var ids = askPendingIds(c);
   for (var i = 0; i < ids.length; i++) {
@@ -1271,7 +1490,8 @@ function askPending() {
         assistant: q.assistant || 'XI', at: q.at});
     } catch (e) {}
   }
-  return {pending: out};
+  if (!askTokenOk(token)) return {pending_count: out.length};
+  return {pending: out, pending_count: out.length};
 }
 
 function askGet(id, token) {

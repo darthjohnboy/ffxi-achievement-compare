@@ -143,9 +143,9 @@ footer{max-width:1280px;margin:auto;padding:10px 20px 34px;color:#7c8da0;font-si
 <p class="sub">Uploading is invite-only for now: keys are issued manually so the log list stays clean while we shake out bugs. Viewing is public.</p>
 <div class="steps">
 <div class="step"><div class="n">1</div><h3>Request an upload key</h3><p class="note">Fill in your character + server in the form below, copy the request text, and send it to Darthjohnboy in game / Discord / FFXIAH. Keys are issued manually during beta — there is no self-serve signup yet.</p></div>
-<div class="step"><div class="n">2</div><h3>Download &amp; install the addon</h3><p class="note">Grab BattleCoach from <a href="https://github.com/darthjohnboy/battlecoach" target="_blank" rel="noopener">GitHub</a> and put it in <code>Windower/addons/battlecoach/</code> — the addon files go directly in that folder, not nested in a second <code>battlecoach/</code> folder inside it. After this first install it auto-updates.</p></div>
+<div class="step"><div class="n">2</div><h3>Download &amp; install the addon</h3><p class="note">Grab BattleCoach from <a href="https://github.com/darthjohnboy/battlecoach" target="_blank" rel="noopener">GitHub</a> and put it in <code>Windower/addons/battlecoach/</code> — the addon files go directly in that folder, not nested in a second <code>battlecoach/</code> folder inside it. After this first install the addon auto-updates, and the upload helper updates itself too (set <code>"helper_auto_update": false</code> in your config to opt out; helpers older than 1.12.0 need that first step done by hand).</p></div>
 <div class="step"><div class="n">3</div><h3>Drop in your config</h3><p class="note">Download the config template below, replace <code>PASTE-YOUR-KEY-HERE</code> with the upload key you were issued, set <code>player</code> to your exact character name, and save it as <code>Windower/addons/battlecoach/data/upload_config.json</code>. Your upload key is not a delete key and cannot delete logs — never share it.</p></div>
-<div class="step"><div class="n">4</div><h3>Load it &amp; play</h3><p class="note">In game: <code>//lua load battlecoach</code>, then <code>//coach upload auto on</code> once (fresh installs default auto-upload off until your key is in). Boss/arena fights (45s+) and Exemplar sessions then auto-upload; EP trash stays local. <code>//coach upload</code> forces any fight, <code>//coach upload auto off</code> stops auto-uploads, <code>//coach category &lt;name&gt;</code> tags content, <code>//coach diff ve|e|n|d|vd</code> tags HTMB/Ambuscade difficulty.</p></div>
+<div class="step"><div class="n">4</div><h3>Load it &amp; play</h3><p class="note">In game: <code>//lua load battlecoach</code>, then <code>//coach upload auto on</code> once (fresh installs default auto-upload off until your key is in). Boss/arena fights (45s+) and Exemplar sessions then auto-upload; EP trash stays local. <code>//coach upload</code> forces any fight, <code>//coach upload auto off</code> stops auto-uploads, <code>//coach category &lt;name&gt;</code> tags content, <code>//coach diff ve|e|n|d|vd</code> tags HTMB/Ambuscade difficulty manually - normally auto-detected on entry from the game's "Current difficulty level" line and announced in chat; manual tag sticks until <code>//coach diff off</code>, and untagged fights prompt once.</p></div>
 <div class="step"><div class="n">5</div><h3>Check the site</h3><p class="note">Viewing is public — no account or key needed. After a fight, open Rankings here, hit Refresh, and search your character or the target. Rankings are grouped by target + category; Other/Exemplar don't appear on the DPS board.</p></div>
 </div>
 <div class="panel">
@@ -185,10 +185,11 @@ footer{max-width:1280px;margin:auto;padding:10px 20px 34px;color:#7c8da0;font-si
 <p>BattleCoach and this site were built by Bruno, an AI assistant, at Darthjohnboy's direction — he doesn't claim to have coded it. Features are tested live in game before they're called done, and the addon code is public on <a href="https://github.com/darthjohnboy/battlecoach" target="_blank" rel="noopener">GitHub</a> for anyone to audit.</p>
 <h2>Privacy</h2>
 <ul>
-<li><b>Public by design:</b> uploaded fights show character names, jobs, party members, damage/healing numbers, buffs and timelines. Don't upload a fight you don't want public — <code>//coach upload auto off</code> stops auto-uploads.</li>
+<li><b>Public by design:</b> uploaded fights are public for anyone to view, no account or key needed. A log shows everyone in the party/alliance for that fight — character names, jobs, damage/healing numbers, buffs, deaths and timelines — not just the person who uploaded it. Trusts and pets show up too. If you group with someone who has auto-upload on, assume the fight will be posted.</li>
+<li><b>Don't want to be in a posted log?</b> Ask the uploader not to upload it (<code>//coach upload auto off</code> stops their auto-uploads), or don't group for content you know gets uploaded. Honestly, there is no switch that hides you from someone else's log — the addon records the whole party, and only the uploader controls whether it goes up.</li>
 <li><b>Upload keys</b> are per-character, issued manually in beta, and only authorize uploading logs — they cannot delete anything. Deleting requires the separate admin DELETE_KEY, held only by Darthjohnboy and Stoutheart. Keys are checked server-side and never shown on this site.</li>
 <li><b>No accounts or tracking:</b> this page sets no cookies and runs no analytics. The beta request form stores nothing — it just builds text for you to send.</li>
-<li><b>Deletion:</b> during beta only the admins Darthjohnboy and Stoutheart can delete logs (any log, for bad-log cleanup), from this page or the <a href="charts.html">charts page</a>. Ask Darthjohnboy to remove a log that involves you.</li>
+<li><b>Removal:</b> want a log that involves you taken down? Ask John (Darthjohnboy) in game, on Discord or on FFXIAH, with the target and roughly when it happened. John and Stoutheart are the delete admins — they can delete any log, from this page or the <a href="charts.html">charts page</a> — and removal requests are handled within 7 days. Upload keys can't delete logs, so ask John rather than looking for a delete button of your own.</li>
 <li><b>Retention:</b> uploaded fights are kept on the receiver (newest 200) until pruned; local copies on your PC auto-prune after 5 days once uploaded.</li>
 </ul>
 <h2>Not affiliated</h2>
@@ -197,7 +198,8 @@ footer{max-width:1280px;margin:auto;padding:10px 20px 34px;color:#7c8da0;font-si
 </section>
 
 </main>
-<footer>BattleCoach closed beta · <a href="charts.html">Full charts / compare</a> · <a href="index.html">Checklist Comparison</a> · because right now, Mr might be better than you</footer>
+<footer>BattleCoach closed beta · <a href="charts.html">Full charts / compare</a> · <a href="index.html">Checklist Comparison</a> · because right now, Mr might be better than you<br>
+<span class="note">Uploaded logs are public and show the whole party (names, jobs, damage). Want one involving you removed? Ask John (Darthjohnboy) — delete admins John + Stoutheart handle requests within 7 days. See About / Privacy above.</span></footer>
 
 <script>
 var API_URL='https://script.google.com/macros/s/AKfycbwgEpK90nzPaQQrJsY4dfiTFZsdidzV_l5orx8k08-E_I0KJCx1t2V-Cy17zJ4_CRvgEw/exec';
@@ -964,7 +966,7 @@ document.getElementById('copyRequest').onclick=function(){
  else msg.textContent='Select the text below and copy it manually.';};
 document.getElementById('downloadConfig').onclick=function(){
  var name=document.getElementById('bName').value.trim()||'YourCharacter';
- var cfg={key:'PASTE-YOUR-KEY-HERE',player:name,url:API_URL,xichecklist_config:''};
+ var cfg={key:'PASTE-YOUR-KEY-HERE',player:name,url:API_URL,xichecklist_config:'',helper_auto_update:true};
  var blob=new Blob([JSON.stringify(cfg,null,2)+'\n'],{type:'application/json'});
  var a=document.createElement('a');a.href=URL.createObjectURL(blob);
  a.download='upload_config.json';document.body.appendChild(a);a.click();
