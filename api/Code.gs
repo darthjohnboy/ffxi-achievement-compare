@@ -46,16 +46,29 @@
  *     Key checked against KEY_<player> exactly like syncs; the
  *     fight is stored as one JSON file per fight in the Drive
  *     folder "BattleCoach Fights" (created on first upload),
- *     newest 200 kept. Re-uploading the same fight is a no-op.
+ *     newest 200 kept (max 50 per player, so one key cannot
+ *     prune everyone else). Re-uploading the same fight is a
+ *     no-op. Uploads are validated reject-not-coerce (duration
+ *     10-7200s, started within +/-7 days, party <=18 including
+ *     the uploader, category/job/difficulty allowlists, numeric
+ *     fields must be numbers within sane caps) and capped at
+ *     30 accepted uploads/player/day (BC_RATE_<player>).
+ *     20 failed key attempts/hour locks uploads (BC_FAIL_) and
+ *     deletes (BC_DELFAIL_) separately.
  *   GET ?fights=1        -> {fights:[{id,player,target,duration,
  *                            started,uploaded_at,total_dps}, ...]}
  *                            newest first (JSONP with &callback=)
  *   GET ?fight=<id>      -> {fight:{...}, meta:{...}}
  *   POST {type:'battlecoach_delete', player, key, id}
  *     Deletes (trashes) one fight. player is the ADMIN doing the
- *     deleting: ONLY Darthjohnboy and Stoutheart keys may delete,
- *     and they may delete ANY player's fight (bad-log cleanup);
+ *     deleting: ONLY Darthjohnboy and Stoutheart may delete, and
+ *     they may delete ANY player's fight (bad-log cleanup);
  *     every other player is denied even for their own logs.
+ *     key must be the SEPARATE delete key from Script Property
+ *     DELETE_KEY_<player> (a new value, different from the
+ *     upload KEY_<player> -- see deleteFight for migration).
+ *     Add DELETE_KEY_Darthjohnboy + DELETE_KEY_Stoutheart
+ *     BEFORE deploying this version or delete stays disabled.
  *   Plain GET (no params) still returns the players JSON above.
  * First deploy of this version asks to authorize Drive access.
  *
@@ -266,7 +279,54 @@ function toIso(value) {
 
 var FIGHT_FOLDER = 'BattleCoach Fights';
 var FIGHT_MAX_BYTES = 1500000;
-var FIGHT_KEEP = 200;
+var FIGHT_KEEP = 200;           // global retention cap
+var FIGHT_KEEP_PER_PLAYER = 50; // fairness cap within the global cap
+var BC_UPLOAD_DAILY_CAP = 30;   // accepted uploads / player / UTC day
+var BC_FAIL_MAX = 20;           // failed-key attempts before lockout
+var BC_FAIL_WINDOW_MS = 3600000; // ...within one hour (per scope)
+
+// Upload validation is REJECT-NOT-COERCE: a field of the wrong
+// type or outside its sane range rejects the whole upload.
+// Nothing is Number()/String()-coerced into acceptance, because
+// coerced values are exactly how a forged fight (1s duration,
+// string "damage" carrying markup) used to reach the public
+// charts. This applies to NEW uploads only: listFights/getFight
+// stay tolerant so fights already stored keep listing/rendering.
+var BC_CATEGORIES = {
+  'Ambuscade': true, 'Dynamis Divergence': true,
+  // Canonical client spelling is 'Geas Fete'; 'GeasFete' is
+  // accepted as the same category for older/manual payloads.
+  'Geas Fete': true, 'GeasFete': true,
+  'High Tier BF': true, 'Limbus': true, 'Master Trials': true,
+  'Odyssey': true, 'Omen': true, 'Sortie': true,
+  'Exemplar': true, 'Other': true
+};
+var BC_DIFFICULTIES = {'': true, 'VE': true, 'E': true,
+  'N': true, 'D': true, 'VD': true};
+var BC_JOBS = {
+  WAR: true, MNK: true, WHM: true, BLM: true, RDM: true,
+  THF: true, PLD: true, DRK: true, BST: true, BRD: true,
+  RNG: true, SAM: true, NIN: true, DRG: true, SMN: true,
+  BLU: true, COR: true, PUP: true, DNC: true, SCH: true,
+  GEO: true, RUN: true
+};
+// Keys that must hold JSON numbers wherever they appear in a
+// fight (deep scan). A string in any of these is rejected, not
+// coerced. 'at'/'deaths' are excluded: deaths[].at is a string
+// and fight.deaths is an array; both are checked in context.
+var BC_NUMERIC_KEYS = {
+  version: true, duration: true, started: true,
+  sample_secs: true, dealt: true, taken: true, healed: true,
+  sc_damage: true, sc_count: true, active_secs: true,
+  job_level: true, sub_job_level: true, kills: true, ep: true,
+  ep_per_hour: true, kills_per_hour: true, downtime_secs: true,
+  downtime_pct: true, longest_gap_secs: true,
+  top_mob_kills: true, hpp: true, dmg: true, sc: true,
+  tp: true, interval: true, amt: true, count: true,
+  total: true, max: true, avg_dmg: true, avg_tp: true,
+  dmg_per_1000tp: true, held_2000: true, misses: true, hits: true,
+  avg_interval: true
+};
 
 function fightFolder(create) {
   var it = DriveApp.getFoldersByName(FIGHT_FOLDER);
@@ -287,6 +347,423 @@ function setupBattleCoachDrive() {
 function jsonOut(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+/* ---- failed-key throttling (upload + delete scopes) ----
+ * BC_FAIL_<player> (uploads) and BC_DELFAIL_<player> (deletes)
+ * hold "windowStartMs|count". BC_FAIL_MAX failures inside one
+ * hour locks that scope for the rest of the window, even for
+ * the correct key; a success clears the counter. Scopes are
+ * separate so upload guessing cannot lock out deletes (or the
+ * reverse). Counters are only written for players who actually
+ * have a key configured, so random names cannot spam Script
+ * Properties. AskXI auth is deliberately untouched. */
+function bcFailProp(scope, player) {
+  return (scope === 'delete' ? 'BC_DELFAIL_' : 'BC_FAIL_') + player;
+}
+
+function bcKeyLocked(scope, player) {
+  var raw = PropertiesService.getScriptProperties()
+    .getProperty(bcFailProp(scope, player));
+  if (!raw) return false;
+  var parts = String(raw).split('|');
+  var start = Number(parts[0]) || 0;
+  var count = Number(parts[1]) || 0;
+  return count >= BC_FAIL_MAX &&
+    (Date.now() - start) < BC_FAIL_WINDOW_MS;
+}
+
+function bcRecordKeyFail(scope, player) {
+  var props = PropertiesService.getScriptProperties();
+  var name = bcFailProp(scope, player);
+  var parts = String(props.getProperty(name) || '').split('|');
+  var start = Number(parts[0]) || 0;
+  var count = Number(parts[1]) || 0;
+  var now = Date.now();
+  if (!start || (now - start) >= BC_FAIL_WINDOW_MS) {
+    start = now;
+    count = 0;
+  }
+  props.setProperty(name, start + '|' + (count + 1));
+}
+
+function bcClearKeyFails(scope, player) {
+  var props = PropertiesService.getScriptProperties();
+  var name = bcFailProp(scope, player);
+  if (props.getProperty(name)) props.deleteProperty(name);
+}
+
+/* ---- upload validation helpers ---- */
+function bcNum(v, min, max, integer) {
+  return typeof v === 'number' && isFinite(v) &&
+    v >= min && v <= max &&
+    (!integer || Math.floor(v) === v);
+}
+
+function bcStr(v, minLen, maxLen) {
+  return typeof v === 'string' && v.length >= minLen &&
+    v.length <= maxLen && !/[<>\x00-\x1F\x7F]/.test(v);
+}
+
+// Deep scan: any known numeric key holding a non-number (the
+// classic string-with-markup payload) rejects the upload.
+function bcNumericKeysOk(node, depth) {
+  if (!node || typeof node !== 'object') return true;
+  if (depth > 12) return false;
+  var i, k;
+  if (Array.isArray(node)) {
+    for (i = 0; i < node.length; i++) {
+      if (!bcNumericKeysOk(node[i], depth + 1)) return false;
+    }
+    return true;
+  }
+  for (k in node) {
+    if (BC_NUMERIC_KEYS[k] && (k === 'interval' ? node[k] !== null : true) &&
+        (typeof node[k] !== 'number' || !isFinite(node[k]))) {
+      return false;
+    }
+    if (!bcNumericKeysOk(node[k], depth + 1)) return false;
+  }
+  return true;
+}
+
+// Parse-stat blocks are counters only: numbers/booleans in
+// nested objects, never strings.
+function bcParseOk(node, depth, budget) {
+  if (typeof node === 'number') return isFinite(node);
+  if (typeof node === 'boolean' || node === null) return true;
+  if (!node || typeof node !== 'object' || depth > 6) return false;
+  if (--budget.n < 0) return false;
+  for (var k in node) {
+    if (k.length > 60 || /[<>\x00-\x1F\x7F]/.test(k)) return false;
+    if (!bcParseOk(node[k], depth + 1, budget)) return false;
+  }
+  return true;
+}
+
+function bcJobInfoOk(info, jobRequired) {
+  if (!info || typeof info !== 'object' || Array.isArray(info)) {
+    return false;
+  }
+  var job = info.job === undefined ? '' : info.job;
+  var sub = info.sub_job === undefined ? '' : info.sub_job;
+  if (typeof job !== 'string' || typeof sub !== 'string') {
+    return false;
+  }
+  if (jobRequired ? !BC_JOBS[job] : (job !== '' && !BC_JOBS[job])) {
+    return false;
+  }
+  if (sub !== '' && !BC_JOBS[sub]) return false;
+  if (info.job_level !== undefined &&
+      !bcNum(info.job_level, 0, 99, true)) return false;
+  if (info.sub_job_level !== undefined &&
+      !bcNum(info.sub_job_level, 0, 99, true)) return false;
+  return true;
+}
+
+function bcBuffMapOk(map, nested) {
+  if (map === undefined) return true;
+  if (!map || typeof map !== 'object' || Array.isArray(map)) {
+    return false;
+  }
+  var n = 0;
+  for (var k in map) {
+    if (++n > 64 || !bcStr(k, 1, 60)) return false;
+    if (nested) {
+      if (!bcBuffMapOk(map[k], false)) return false;
+    } else if (!bcNum(map[k], 0, 7200, false)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Returns an error string, or null when the fight is valid.
+// Ranges are generous for real alliance content (a 2h Dynamis
+// run, ~100k DPS for one player) and still far below forged
+// leaderboard numbers.
+function validateFight(fight, player) {
+  if (!fight || typeof fight !== 'object' ||
+      Array.isArray(fight)) {
+    return 'not a fight.json';
+  }
+  if (!bcNumericKeysOk(fight, 0)) {
+    return 'numeric field has wrong type';
+  }
+  if (fight.version !== undefined &&
+      !bcNum(fight.version, 1, 10, true)) {
+    return 'bad version';
+  }
+  // Duration: a real uploaded fight is 10s..2h. The client's
+  // own auto-upload floor is higher; 10s leaves //coach upload
+  // force-uploads of short kills working.
+  if (!bcNum(fight.duration, 10, 7200, true)) {
+    return 'duration out of range (10-7200s)';
+  }
+  var dur = fight.duration;
+  // Started: epoch seconds within +/-7 days of receipt. This
+  // bounds backdated/future-dated forgeries; a queue stuck
+  // offline longer than a week must be re-recorded, by design.
+  var nowSec = Math.floor(Date.now() / 1000);
+  if (!bcNum(fight.started, nowSec - 604800, nowSec + 604800,
+             true)) {
+    return 'started out of range (+/-7 days)';
+  }
+  if (fight.sample_secs !== undefined &&
+      !bcNum(fight.sample_secs, 0, 7200, false)) {
+    return 'bad sample_secs';
+  }
+  if (typeof fight.category !== 'string' ||
+      !BC_CATEGORIES[fight.category]) {
+    return 'unknown category';
+  }
+  if (typeof fight.difficulty !== 'string' ||
+      !BC_DIFFICULTIES[fight.difficulty]) {
+    return 'unknown difficulty';
+  }
+  if (!bcStr(fight.target, 1, 80)) return 'bad target';
+  if (fight.zone !== undefined && !bcStr(fight.zone, 0, 80)) {
+    return 'bad zone';
+  }
+  if (fight.boss_name !== undefined &&
+      !bcStr(fight.boss_name, 0, 80)) {
+    return 'bad boss_name';
+  }
+  // The stamped uploader, when present, must be the key owner.
+  if (fight.uploader !== undefined && fight.uploader !== '' &&
+      fight.uploader !== player) {
+    return 'uploader does not match player';
+  }
+  if (!Array.isArray(fight.party) || fight.party.length < 1 ||
+      fight.party.length > 18) {
+    return 'party size out of range (1-18)';
+  }
+  var inParty = false;
+  var totalDealt = 0;
+  for (var i = 0; i < fight.party.length; i++) {
+    var p = fight.party[i];
+    if (!p || typeof p !== 'object' || Array.isArray(p)) {
+      return 'bad party entry';
+    }
+    if (!bcStr(p.name, 1, 40)) return 'bad party name';
+    if (p.name === player) inParty = true;
+    if (!bcJobInfoOk(p, false)) return 'bad party job';
+    // dealt/taken/healed ("healing"): required real numbers,
+    // absolute caps plus per-second rate caps.
+    if (!bcNum(p.dealt, 0, 200000000, false) ||
+        p.dealt > 100000 * dur) {
+      return 'dealt out of range';
+    }
+    if (!bcNum(p.taken, 0, 100000000, false) ||
+        p.taken > 25000 * dur) {
+      return 'taken out of range';
+    }
+    if (!bcNum(p.healed, 0, 100000000, false) ||
+        p.healed > 25000 * dur) {
+      return 'healed out of range';
+    }
+    totalDealt += p.dealt;
+    if (p.sc_damage !== undefined &&
+        (!bcNum(p.sc_damage, 0, 200000000, false) ||
+         p.sc_damage > 100000 * dur)) {
+      return 'sc_damage out of range';
+    }
+    if (p.sc_count !== undefined &&
+        !bcNum(p.sc_count, 0, 100000, true)) {
+      return 'sc_count out of range';
+    }
+    if (p.active_secs !== undefined &&
+        !bcNum(p.active_secs, 0, 7200, false)) {
+      return 'active_secs out of range';
+    }
+    if (p.deaths !== undefined &&
+        !bcNum(p.deaths, 0, 100, true)) {
+      return 'deaths out of range';
+    }
+    var buckets = ['dealt_b', 'taken_b', 'healed_b'];
+    for (var b = 0; b < buckets.length; b++) {
+      var arr = p[buckets[b]];
+      if (arr === undefined) continue;
+      if (!Array.isArray(arr) || arr.length > 7200) {
+        return 'bad ' + buckets[b];
+      }
+      for (var s = 0; s < arr.length; s++) {
+        if (!bcNum(arr[s], 0, 5000000, false)) {
+          return 'bad ' + buckets[b] + ' value';
+        }
+      }
+    }
+    if (p.parse !== undefined && p.parse !== null &&
+        !bcParseOk(p.parse, 0, {n: 5000})) {
+      return 'bad parse block';
+    }
+  }
+  if (!inParty) return 'uploader not in party';
+  if (totalDealt > 1000000 * dur) {
+    return 'total dealt out of range';
+  }
+  if (fight.self_job !== undefined &&
+      !bcJobInfoOk(fight.self_job, false)) {
+    return 'bad self_job';
+  }
+  if (fight.jobs !== undefined) {
+    if (!fight.jobs || typeof fight.jobs !== 'object' ||
+        Array.isArray(fight.jobs)) {
+      return 'bad jobs';
+    }
+    var jobCount = 0;
+    for (var jn in fight.jobs) {
+      if (++jobCount > 18 || !bcStr(jn, 1, 40) ||
+          !bcJobInfoOk(fight.jobs[jn], true)) {
+        return 'bad jobs entry';
+      }
+    }
+  }
+  if (fight.session !== undefined && fight.session !== null) {
+    var ses = fight.session;
+    if (typeof ses !== 'object' || Array.isArray(ses)) {
+      return 'bad session';
+    }
+    var sesCaps = {kills: 20000, kills_per_hour: 20000,
+      ep: 100000000, ep_per_hour: 10000000,
+      downtime_secs: 7200, downtime_pct: 100,
+      longest_gap_secs: 7200, active_secs: 7200,
+      top_mob_kills: 20000};
+    for (var sk in sesCaps) {
+      if (ses[sk] !== undefined &&
+          !bcNum(ses[sk], 0, sesCaps[sk], false)) {
+        return 'session ' + sk + ' out of range';
+      }
+    }
+    if (ses.top_mob !== undefined &&
+        !bcStr(ses.top_mob, 0, 80)) {
+      return 'bad session top_mob';
+    }
+  }
+  if (!bcBuffMapOk(fight.buffs, false) ||
+      !bcBuffMapOk(fight.party_buffs, true) ||
+      !bcBuffMapOk(fight.party_debuffs, true)) {
+    return 'bad buff data';
+  }
+  if (fight.features !== undefined) {
+    if (!fight.features || typeof fight.features !== 'object' ||
+        Array.isArray(fight.features)) {
+      return 'bad features';
+    }
+    for (var fk in fight.features) {
+      if (!bcStr(fk, 1, 40) ||
+          typeof fight.features[fk] !== 'boolean') {
+        return 'bad features entry';
+      }
+    }
+  }
+  // Timeline-shaped arrays: bounded lengths, numeric fields
+  // already type-checked by the deep scan; range-check here.
+  var lists = [
+    {key: 'deaths', max: 200}, {key: 'boss_hp', max: 7200},
+    {key: 'phases', max: 100}, {key: 'events', max: 5000},
+    {key: 'ws_all', max: 20000}
+  ];
+  for (var li = 0; li < lists.length; li++) {
+    var list = fight[lists[li].key];
+    if (list === undefined) continue;
+    if (!Array.isArray(list) || list.length > lists[li].max) {
+      return 'bad ' + lists[li].key;
+    }
+    for (var ei = 0; ei < list.length; ei++) {
+      var e = list[ei];
+      if (!e || typeof e !== 'object' || Array.isArray(e)) {
+        return 'bad ' + lists[li].key + ' entry';
+      }
+      if (lists[li].key === 'deaths') {
+        if ((e.at !== undefined && !bcStr(e.at, 0, 20)) ||
+            (e.name !== undefined && !bcStr(e.name, 0, 40)) ||
+            (e.cause !== undefined && !bcStr(e.cause, 0, 120))) {
+          return 'bad deaths entry';
+        }
+        if (e.recap !== undefined) {
+          if (!Array.isArray(e.recap) || e.recap.length > 20) {
+            return 'bad death recap';
+          }
+          for (var ri = 0; ri < e.recap.length; ri++) {
+            if (!bcStr(e.recap[ri], 0, 300)) {
+              return 'bad death recap line';
+            }
+          }
+        }
+      } else {
+        if (e.at !== undefined &&
+            !bcNum(e.at, 0, dur + 60, false)) {
+          return 'bad ' + lists[li].key + ' time';
+        }
+        if (e.hpp !== undefined && !bcNum(e.hpp, 0, 100, false)) {
+          return 'bad boss_hp hpp';
+        }
+        if (e.dmg !== undefined &&
+            !bcNum(e.dmg, 0, 5000000, false)) {
+          return 'bad ws dmg';
+        }
+        if (e.sc !== undefined &&
+            !bcNum(e.sc, 0, 5000000, false)) {
+          return 'bad ws sc';
+        }
+        if (e.tp !== undefined && !bcNum(e.tp, 0, 3000, false)) {
+          return 'bad ws tp';
+        }
+        if (e.amt !== undefined &&
+            !bcNum(e.amt, 0, 5000000, false)) {
+          return 'bad event amt';
+        }
+        var strKeys = ['name', 'who', 'kind', 'detail'];
+        for (var si = 0; si < strKeys.length; si++) {
+          if (e[strKeys[si]] !== undefined &&
+              !bcStr(e[strKeys[si]], 0, 120)) {
+            return 'bad ' + lists[li].key + ' text';
+          }
+        }
+      }
+    }
+  }
+  if (fight.ws_efficiency !== undefined &&
+      fight.ws_efficiency !== null) {
+    var we = fight.ws_efficiency;
+    if (typeof we !== 'object' || Array.isArray(we)) {
+      return 'bad ws_efficiency';
+    }
+    var weCaps = {count: 20000, misses: 20000,
+      total: 200000000, avg_dmg: 5000000, avg_tp: 3000,
+      dmg_per_1000tp: 5000000, held_2000: 20000};
+    for (var wk in weCaps) {
+      if (we[wk] !== undefined &&
+          !bcNum(we[wk], 0, weCaps[wk], false)) {
+        return 'ws_efficiency ' + wk + ' out of range';
+      }
+    }
+    if (we.list !== undefined) {
+      if (!Array.isArray(we.list) || we.list.length > 5000) {
+        return 'bad ws_efficiency list';
+      }
+      for (var wi = 0; wi < we.list.length; wi++) {
+        var w = we.list[wi];
+        if (!w || typeof w !== 'object' || Array.isArray(w) ||
+            (w.at !== undefined &&
+             !bcNum(w.at, 0, dur + 60, false)) ||
+            (w.name !== undefined && !bcStr(w.name, 0, 60)) ||
+            (w.dmg !== undefined &&
+             !bcNum(w.dmg, 0, 5000000, false)) ||
+            (w.sc !== undefined &&
+             !bcNum(w.sc, 0, 5000000, false)) ||
+            (w.tp !== undefined && !bcNum(w.tp, 0, 3000, false)) ||
+            (w.interval !== undefined && w.interval !== null &&
+             !bcNum(w.interval, 0, 7200, false)) ||
+            (w.miss !== undefined &&
+             typeof w.miss !== 'boolean')) {
+          return 'bad ws_efficiency entry';
+        }
+      }
+    }
+  }
+  return null;
 }
 
 // POST a BattleCoach fight. Body:
@@ -323,96 +800,120 @@ function doPost(e) {
     }
     var expectedKey = PropertiesService.getScriptProperties()
       .getProperty('KEY_' + player);
-    if (!expectedKey || body.key !== expectedKey) {
+    if (!expectedKey) {
       return jsonOut({ok: false, error: 'key rejected'});
     }
+    if (bcKeyLocked('upload', player)) {
+      return jsonOut({ok: false, error: 'too many failed key ' +
+        'attempts - try again later'});
+    }
+    if (typeof body.key !== 'string' || body.key !== expectedKey) {
+      bcRecordKeyFail('upload', player);
+      return jsonOut({ok: false, error: 'key rejected'});
+    }
+    bcClearKeyFails('upload', player);
     var fight = body.fight;
-    if (!fight || typeof fight !== 'object' ||
-        !Array.isArray(fight.party)) {
-      return jsonOut({ok: false, error: 'not a fight.json'});
+    var invalid = validateFight(fight, player);
+    if (invalid) {
+      return jsonOut({ok: false, error: 'fight rejected: ' +
+                      invalid});
     }
     var lock = LockService.getScriptLock();
     lock.waitLock(30000);
     try {
       var folder = fightFolder(true);
-      var started = Number(fight.started) || 0;
-      var target = String(fight.target || 'Fight');
+      var started = fight.started;
+      var target = fight.target;
       var name = 'fight_' + started + '_' + player + '_' +
         target.replace(/[^A-Za-z0-9]+/g, '_') + '.json';
       var existing = folder.getFilesByName(name);
       if (existing.hasNext()) {
+        // Duplicate re-upload: no-op, does not spend daily cap.
         return jsonOut({ok: true, duplicate: true,
                         id: existing.next().getId()});
       }
+      // Per-player daily upload cap, same Script Property
+      // pattern as AskXI's ASK_RATE_<player>:
+      // BC_RATE_<player> = "YYYY-MM-DD|count" (UTC day).
+      var props = PropertiesService.getScriptProperties();
+      var today = new Date().toISOString().slice(0, 10);
+      var rate = String(props.getProperty('BC_RATE_' + player) ||
+        '').split('|');
+      var count = rate[0] === today ? (Number(rate[1]) || 0) : 0;
+      if (count >= BC_UPLOAD_DAILY_CAP) {
+        return jsonOut({ok: false, error: 'daily upload cap ' +
+          'reached (' + BC_UPLOAD_DAILY_CAP +
+          '/day) - try tomorrow'});
+      }
       var total = 0;
       for (var i = 0; i < fight.party.length; i++) {
-        total += Number(fight.party[i].dealt) || 0;
+        total += fight.party[i].dealt;
       }
-      var duration = Number(fight.duration) || 0;
+      var duration = fight.duration;
       var meta = {
         player: player, target: target, duration: duration,
-        category: String(fight.category || 'Other/EP').slice(0, 40),
-        zone: String(fight.zone || '').slice(0, 60),
-        // v1.10.6/7 HTMB/Ambuscade difficulty tag (VE/E/N/D/VD, '' = untagged)
-        difficulty: ['VE','E','N','D','VD'].indexOf(
-          String(fight.difficulty || '')) >= 0
-          ? String(fight.difficulty) : '',
+        category: fight.category,
+        zone: fight.zone || '',
+        // HTMB/Ambuscade difficulty tag (VE/E/N/D/VD, '' = untagged)
+        difficulty: fight.difficulty,
         started: started, uploaded_at: new Date().toISOString(),
-        total_dps: duration > 0 ? Math.round(total / duration) : 0
+        total_dps: Math.round(total / duration)
       };
-      // v1.9.1 job meta: uploader job (for character rows +
-      // filter/sort by job) + compact party jobs list.
-      var sj = (fight.self_job && typeof fight.self_job === 'object')
-        ? fight.self_job : {};
-      if (!sj.job && Array.isArray(fight.party)) {
+      // Job meta: uploader job (for character rows +
+      // filter/sort by job) + compact party jobs list. All
+      // values were validated above; nothing is coerced here.
+      var sj = (fight.self_job && fight.self_job.job)
+        ? fight.self_job : null;
+      if (!sj) {
         for (var pi = 0; pi < fight.party.length; pi++) {
-          if (fight.party[pi].name === player && fight.party[pi].job) {
+          if (fight.party[pi].name === player &&
+              fight.party[pi].job) {
             sj = fight.party[pi]; break;
           }
         }
       }
-      meta.job = String(sj.job || '').slice(0, 8);
-      meta.sub_job = String(sj.sub_job || '').slice(0, 8);
-      meta.job_level = Number(sj.job_level) || 0;
-      meta.sub_job_level = Number(sj.sub_job_level) || 0;
+      sj = sj || {};
+      meta.job = sj.job || '';
+      meta.sub_job = sj.sub_job || '';
+      meta.job_level = sj.job_level || 0;
+      meta.sub_job_level = sj.sub_job_level || 0;
       meta.party_jobs = [];
-      var jobsSrc = (fight.jobs && typeof fight.jobs === 'object')
-        ? fight.jobs : {};
+      var jobsSrc = fight.jobs || {};
       for (var jn in jobsSrc) {
-        var ji = jobsSrc[jn] || {};
-        if (ji.job) meta.party_jobs.push({
-          name: String(jn).slice(0, 24),
-          job: String(ji.job).slice(0, 8),
-          sub_job: String(ji.sub_job || '').slice(0, 8),
-          job_level: Number(ji.job_level) || 0,
-          sub_job_level: Number(ji.sub_job_level) || 0});
+        var ji = jobsSrc[jn];
+        meta.party_jobs.push({
+          name: jn, job: ji.job,
+          sub_job: ji.sub_job || '',
+          job_level: ji.job_level || 0,
+          sub_job_level: ji.sub_job_level || 0});
       }
-      if (!meta.party_jobs.length && Array.isArray(fight.party)) {
+      if (!meta.party_jobs.length) {
         for (var pj = 0; pj < fight.party.length; pj++) {
           var pp = fight.party[pj];
-          if (pp && pp.job) meta.party_jobs.push({
-            name: String(pp.name || '').slice(0, 24),
-            job: String(pp.job).slice(0, 8),
-            sub_job: String(pp.sub_job || '').slice(0, 8),
-            job_level: Number(pp.job_level) || 0,
-            sub_job_level: Number(pp.sub_job_level) || 0});
+          if (pp.job) meta.party_jobs.push({
+            name: pp.name, job: pp.job,
+            sub_job: pp.sub_job || '',
+            job_level: pp.job_level || 0,
+            sub_job_level: pp.sub_job_level || 0});
         }
       }
-      if (fight.session && typeof fight.session === 'object') {
+      if (fight.session) {
         meta.session = true;
-        meta.kills = Number(fight.session.kills) || 0;
-        meta.ep = Number(fight.session.ep) || 0;
+        meta.kills = fight.session.kills || 0;
+        meta.ep = fight.session.ep || 0;
         meta.ep_per_hour =
-          Math.round(Number(fight.session.ep_per_hour) || 0);
+          Math.round(fight.session.ep_per_hour || 0);
         meta.kills_per_hour =
-          Math.round(Number(fight.session.kills_per_hour) || 0);
+          Math.round(fight.session.kills_per_hour || 0);
         meta.downtime_pct =
-          Math.round(Number(fight.session.downtime_pct) || 0);
+          Math.round(fight.session.downtime_pct || 0);
       }
       var file = folder.createFile(name,
         JSON.stringify({meta: meta, fight: fight}),
         MimeType.PLAIN_TEXT);
       file.setDescription(JSON.stringify(meta));
+      props.setProperty('BC_RATE_' + player,
+        today + '|' + (count + 1));
       pruneFights(folder);
       return jsonOut({ok: true, id: file.getId()});
     } finally {
@@ -423,22 +924,50 @@ function doPost(e) {
   }
 }
 
-// Keep only the newest FIGHT_KEEP fights; older ones go to trash.
+// Retention with fairness: newest FIGHT_KEEP fights overall,
+// but no player may hold more than FIGHT_KEEP_PER_PLAYER of
+// them. Over-cap players lose their OWN oldest fights first,
+// so one busy (or abusive) key cannot prune everyone else's
+// logs out of the global window. Owner comes from the file
+// description meta, falling back to the filename.
 function pruneFights(folder) {
   var files = [];
   var it = folder.getFiles();
   while (it.hasNext()) {
     var f = it.next();
-    files.push({file: f, created: f.getDateCreated().getTime()});
+    var owner = '';
+    try {
+      owner = JSON.parse(f.getDescription() || '{}').player || '';
+    } catch (e) {}
+    if (!owner) {
+      var m = /^fight_\d+_([A-Za-z][A-Za-z0-9]*)_/
+        .exec(f.getName() || '');
+      owner = m ? m[1] : '';
+    }
+    files.push({file: f, owner: owner,
+                created: f.getDateCreated().getTime()});
   }
   files.sort(function(a, b) { return b.created - a.created; });
-  for (var i = FIGHT_KEEP; i < files.length; i++) {
-    files[i].file.setTrashed(true);
+  var kept = [];
+  var perPlayer = {};
+  for (var i = 0; i < files.length; i++) {
+    var n = perPlayer[files[i].owner] || 0;
+    if (files[i].owner && n >= FIGHT_KEEP_PER_PLAYER) {
+      files[i].file.setTrashed(true);
+    } else {
+      perPlayer[files[i].owner] = n + 1;
+      kept.push(files[i]);
+    }
+  }
+  for (var j = FIGHT_KEEP; j < kept.length; j++) {
+    kept[j].file.setTrashed(true);
   }
 }
 
 // Metadata for every stored fight, newest first. Meta lives in the
 // file description so listing never parses fight bodies.
+// Deliberately tolerant: fights stored before upload validation
+// existed (legacy categories, odd durations) must keep listing.
 function listFights() {
   var folder = fightFolder(false);
   if (!folder) return {fights: []};
@@ -481,6 +1010,22 @@ function getFight(id) {
 // Only these two admins may delete fights, but they may delete ANY
 // player's fight. Everyone else is denied even with a valid key
 // for their own logs.
+//
+// KEY SEPARATION: deletes require a SEPARATE Script Property
+// DELETE_KEY_<player> (DELETE_KEY_Darthjohnboy /
+// DELETE_KEY_Stoutheart) whose value must DIFFER from that
+// player's upload/sync KEY_<player>. The old behaviour (delete
+// with the ordinary player key) is gone on purpose: a leaked
+// upload key can post fights but can no longer wipe the board.
+// MIGRATION (do this BEFORE deploying this receiver, or delete
+// stays disabled until it is done; uploads/AskXI unaffected):
+//   1. Add DELETE_KEY_Darthjohnboy and DELETE_KEY_Stoutheart in
+//      Project Settings > Script Properties, each a NEW random
+//      value, not a copy of KEY_<player> (a copy is rejected).
+//   2. Give Stoutheart his delete key privately; it is never
+//      stored in the addon, the site, or this file.
+//   3. Admins enter the DELETE key (not their player key) in
+//      the site's delete prompt.
 var DELETE_ALLOWED = {Darthjohnboy: true, Stoutheart: true};
 
 function deleteFight(body) {
@@ -488,11 +1033,24 @@ function deleteFight(body) {
   if (!DELETE_ALLOWED[player]) {
     return jsonOut({ok: false, error: 'delete not allowed for this player'});
   }
-  var expectedKey = PropertiesService.getScriptProperties()
-    .getProperty('KEY_' + player);
-  if (!expectedKey || body.key !== expectedKey) {
+  var props = PropertiesService.getScriptProperties();
+  var deleteKey = props.getProperty('DELETE_KEY_' + player);
+  var uploadKey = props.getProperty('KEY_' + player);
+  if (!deleteKey || (uploadKey && deleteKey === uploadKey)) {
+    // Fail closed: no separate delete key configured (or it is
+    // just a copy of the upload key, which defeats separation).
+    return jsonOut({ok: false, error: 'delete key not ' +
+      'configured for this player'});
+  }
+  if (bcKeyLocked('delete', player)) {
+    return jsonOut({ok: false, error: 'too many failed key ' +
+      'attempts - try again later'});
+  }
+  if (typeof body.key !== 'string' || body.key !== deleteKey) {
+    bcRecordKeyFail('delete', player);
     return jsonOut({ok: false, error: 'key rejected'});
   }
+  bcClearKeyFails('delete', player);
   var id = String(body.id || '');
   if (!/^[A-Za-z0-9_-]+$/.test(id)) {
     return jsonOut({ok: false, error: 'bad id'});
@@ -506,7 +1064,7 @@ function deleteFight(body) {
     try { file = DriveApp.getFileById(id); }
     catch (err) { return jsonOut({ok: false, error: 'no such fight'}); }
     // Only files actually in the fights folder. Admins (whitelist +
-    // key check above) may delete any player's fight in it.
+    // delete-key check above) may delete any player's fight in it.
     var parents = file.getParents(), inFolder = false;
     while (parents.hasNext()) {
       if (parents.next().getId() === folder.getId()) inFolder = true;

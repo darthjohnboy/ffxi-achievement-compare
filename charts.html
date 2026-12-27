@@ -58,10 +58,10 @@ a{color:#7ec8f7}
 <h3 style="margin-top:0">Uploaded fights</h3>
 <p class="note">Auto-uploaded important boss/arena fights from BattleCoach (EP/trash stays local unless <code>//coach upload</code> forces it; tag with <code>//coach category &lt;name&gt;</code>; HTMB/Ambuscade difficulty with <code>//coach diff ve|e|n|d|vd</code>).
 Pick one to view, or Compare against the fight currently shown. Delete is admin key-gated: only Darthjohnboy and Stoutheart can delete, and they can delete any log.
-Tick &ldquo;Remember delete key&rdquo; to keep your key in this browser (localStorage) so you are not prompted every visit &mdash; only do this on your own computer. Untick it or use Clear to remove it.</p>
+Delete asks for the admin DELETE_KEY &mdash; not your per-character upload key, which cannot delete logs. Tick &ldquo;Remember admin delete key (DELETE_KEY)&rdquo; to keep it in this browser (localStorage) so you are not prompted every visit &mdash; only do this on your own computer. Untick it or use Clear to remove it.</p>
 <p><button id="refreshfights">Refresh list</button>
-<label class="note"><input type="checkbox" id="rememberdelkey"> Remember delete key on this browser</label>
-<button id="cleardelkey" style="display:none">Clear remembered key</button>
+<label class="note"><input type="checkbox" id="rememberdelkey"> Remember admin delete key (DELETE_KEY) on this browser</label>
+<button id="cleardelkey" style="display:none">Clear remembered DELETE_KEY</button>
 <span class="note" id="fightstatus">Loading…</span></p>
 <div class="tabs" id="cattabs"></div>
 <p><input id="fightsearch" type="search" placeholder="Search target / zone / player / job" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px;width:260px">
@@ -69,14 +69,13 @@ Tick &ldquo;Remember delete key&rdquo; to keep your key in this browser (localSt
 <select id="fightjob" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px"><option value="">All jobs</option></select>
 <select id="fightdiff" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px" title="HTMB/Ambuscade difficulty tag (//coach diff ve|e|n|d|vd)"><option value="">All difficulties</option><option value="VE">VE - Very Easy</option><option value="E">E - Easy</option><option value="N">N - Normal</option><option value="D">D - Difficult</option><option value="VD">VD - Very Difficult</option><option value="none">Untagged</option></select>
 <select id="fightsort" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px">
-<option value="new">Newest first</option><option value="kill">Fastest kill</option>
-<option value="dps">Highest DPS</option><option value="target">Target A-Z</option>
+<option value="dps" selected>Highest DPS (by target + category)</option><option value="new">Newest first</option><option value="kill">Fastest kill</option><option value="target">Target A-Z</option>
 <option value="job">Job A-Z</option><option value="player">Player A-Z</option></select>
 <select id="fightgroup" style="background:#161616;color:#ddd;border:1px solid #333;padding:7px">
-<option value="none">No grouping</option><option value="target">Group by target</option>
+<option value="targetcat" selected>Group by target + category</option><option value="none">No grouping</option><option value="target">Group by target</option>
 <option value="date">Group by date</option><option value="category">Group by category</option>
 <option value="job">Group by job</option><option value="player">Group by player</option></select>
-<label class="note"><input type="checkbox" id="showtrash"> Show Other/Exemplar</label></p>
+<label class="note"><input type="checkbox" id="showtrash"> Show Other/Exemplar (never on DPS sort)</label></p>
 <div id="fightlist"></div>
 </div>
 
@@ -123,231 +122,272 @@ Or compare against the best (fastest) uploaded kill of the same target + categor
 <script>
 var COLORS=['#e87fb1','#c2185b','#3f6fd8','#7cb342','#ab47bc','#90caf9','#26a69a','#fdd835','#ff7043','#8d6e63','#5c6bc0','#ec407a','#66bb6a','#ffa726','#29b6f6','#d4e157','#bdbdbd','#f06292'];
 var F=null, cur='dealt', shown={}, CMP=null;
-function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+var KNOWN_CATS=['Ambuscade','Dynamis Divergence','Geas Fete','High Tier BF','Limbus','Master Trials','Odyssey','Omen','Sortie','Exemplar','Other'];
+function num(v,d){var n=Number(v);return isFinite(n)?n:(d||0);}
+function int(v){return Math.round(num(v));}
+function arr(v){return Array.isArray(v)?v:[];}
+function obj(v){return (v&&typeof v=='object'&&!Array.isArray(v))?v:{};}
+function dpsOf(m){return Math.max(0,num(m&&m.total_dps));}
+function durOf(m){return Math.max(0,num(m&&m.duration));}
+function isTrashCat(m){var c=metaCat(m);return c=='Other'||c=='Exemplar';}
+function dedupeRows(rows){
+ // Multibox: same fight uploaded by several characters shares
+ // started+target. Keep one display row: highest dealt
+ // (total_dps x duration; total_dps alone if no duration),
+ // latest upload on a tie.
+ var byKey={},kept=[],hidden=0;
+ rows.forEach(function(r){
+  var started=num(r.m&&r.m.started),target=normTarget(r.m&&r.m.target);
+  if(!(started>0)||!target){kept.push(r);return;}
+  var k=started+'|'+target,prev=byKey[k];
+  if(!prev){byKey[k]=r;kept.push(r);return;}
+  hidden++;
+  function score(x){var d=durOf(x.m);return d>0?dpsOf(x.m)*d:dpsOf(x.m);}
+  var better=score(r)>score(prev)||
+   (score(r)==score(prev)&&String(obj(r.m).uploaded_at||'')>String(obj(prev.m).uploaded_at||''));
+  if(better){kept[kept.indexOf(prev)]=r;byKey[k]=r;}
+ });
+ return{rows:kept,hidden:hidden};}
+function groupKeyOf(m){return normTarget(m&&m.target)+'|'+metaCat(m);}
+function bestMapOf(rows){
+ // Best DPS / fastest kill per target+category+difficulty,
+ // from deduped non-Other/Exemplar rows only.
+ var map={};
+ rows.forEach(function(r){if(isTrashCat(r.m))return;
+  var k=groupKeyOf(r.m)+'|'+diffOf(r.m);
+  var b=map[k]=map[k]||{dps:0,kill:0};
+  b.dps=Math.max(b.dps,dpsOf(r.m));
+  var d=durOf(r.m);if(d>0&&(!b.kill||d<b.kill))b.kill=d;});
+ return map;}
+function pctOfBest(m,metric,best){
+ if(isTrashCat(m))return null;
+ var b=best[groupKeyOf(m)+'|'+diffOf(m)];if(!b)return null;
+ if(metric=='kill'){var d=durOf(m);return (b.kill&&d)?Math.min(100,Math.round(b.kill*100/d)):null;}
+ return b.dps?Math.min(100,Math.round(dpsOf(m)*100/b.dps)):null;}
+
 function rows(metric){
- var dur=Math.max(1,F.duration||1), total=0, rs=(F.party||[]).map(function(p){
-  var amt=p[metric]||0; total+=amt;
-  return {name:p.name,job:p.job||((F.jobs||{})[p.name]||{}).job||'',
-   sub_job:p.sub_job||((F.jobs||{})[p.name]||{}).sub_job||'',
-   job_level:p.job_level||((F.jobs||{})[p.name]||{}).job_level||0,
-   sub_job_level:p.sub_job_level||((F.jobs||{})[p.name]||{}).sub_job_level||0,
-   amount:amt,sc:p.sc_damage||0,scCount:p.sc_count||0,
-   active_secs:p.active_secs||0,deaths:p.deaths||0,
-   buckets:p[metric+'_b']||[]};}).filter(function(r){return r.amount>0||metric=='dealt';});
+ var dur=Math.min(86400,Math.max(1,num(obj(F).duration)||1)), total=0;
+ var rs=arr(obj(F).party).map(function(p){p=obj(p);
+  var amt=num(p[metric]); total+=amt;
+  var j=obj(obj(obj(F).jobs)[p.name]);
+  return {name:p.name==null?'':String(p.name),job:p.job||j.job||'',
+   sub_job:p.sub_job||j.sub_job||'',
+   job_level:num(p.job_level)||num(j.job_level),
+   sub_job_level:num(p.sub_job_level)||num(j.sub_job_level),
+   amount:amt,sc:num(p.sc_damage),scCount:int(p.sc_count),
+   active_secs:num(p.active_secs),deaths:int(p.deaths),
+   buckets:arr(p[metric+'_b']).slice(0,86400).map(function(v){return num(v);})};})
+  .filter(function(r){return r.amount>0||metric=='dealt';});
  rs.sort(function(a,b){return b.amount-a.amount||a.name.localeCompare(b.name);});
  rs.forEach(function(r,i){r.color=COLORS[i%COLORS.length];
   r.pct=total?r.amount*100/total:0;
-  r.active=Math.min(100,r.active_secs*100/dur); r.dps=r.amount/dur;});
+  r.active=Math.max(0,Math.min(100,r.active_secs*100/dur)); r.dps=r.amount/dur;});
  return {rows:rs,total:total,dur:dur};
 }
-function fmtN(v){return Math.round(v).toLocaleString('en-US');}
-function fmtAmt(v){if(v>=1e6)return (v/1e6).toFixed(2)+'m';
+function fmtN(v){return Math.round(num(v)).toLocaleString('en-US');}
+function fmtAmt(v){v=num(v);if(v>=1e6)return (v/1e6).toFixed(2)+'m';
  if(v>=1e3)return (v/1e3).toFixed(1)+'k';return ''+Math.round(v);}
-function parseColor(p){return p>=95?'#e87fb1':p>=75?'#ff8000':
- p>=50?'#a335ee':p>=25?'#0070dd':'#1eff00';}
+function parseColor(p){p=num(p);return p>=95?'#e87fb1':p>=75?'#ff8000':p>=50?'#a335ee':p>=25?'#0070dd':'#1eff00';}
 function tableHtml(metric,unit){
  var d=rows(metric), max=d.rows.length?d.rows[0].amount:1;
  var showSc=metric=='dealt';
- var h='<table><thead><tr><th>Parse %</th><th>Name</th><th class="amt">Amount</th>'+(showSc?'<th>Skillchain</th>':'')+'<th>Active</th><th>'+unit+'</th><th>Deaths</th></tr></thead><tbody>';
+ var h='<table><thead><tr><th>Share %</th><th>Name</th><th class="amt">Amount</th>'+(showSc?'<th>Skillchain</th>':'')+'<th>Active</th><th>'+esc(unit)+'</th><th>Deaths</th></tr></thead><tbody>';
  d.rows.forEach(function(r){
-  h+='<tr><td class="parse" style="color:'+parseColor(r.pct)+'">'+Math.round(r.pct)+'</td><td style="color:'+r.color+'">'+esc(r.name)+(r.job?' <span class="note">'+esc(jobLabel(r))+'</span>':'')+
-  '</td><td class="amt"><span class="pct">'+r.pct.toFixed(2)+'%</span><span class="barwrap"><span class="bar" style="width:'+
-  (max?r.amount*100/max:0)+'%;background:'+r.color+'"></span></span>'+fmtAmt(r.amount)+
-  '</td>'+(showSc?'<td class="num">'+(r.sc?fmtN(r.sc)+(r.scCount?' x'+r.scCount:''):'—')+'</td>':'')+
-  '<td class="num">'+r.active.toFixed(2)+'%</td><td class="dps">'+fmtN(r.dps)+'</td><td class="num">'+r.deaths+'</td></tr>';});
- var scTot=d.rows.reduce(function(s,r){return s+(r.sc||0);},0);
+  var bar=max>0?Math.max(0,Math.min(100,r.amount*100/max)):0;
+  h+='<tr><td class="parse" style="color:'+parseColor(r.pct)+'">'+Math.round(num(r.pct))+'</td><td style="color:'+r.color+'">'+esc(r.name)+(r.job?' <span class="note">'+esc(jobLabel(r))+'</span>':'')+
+  '</td><td class="amt"><span class="pct">'+num(r.pct).toFixed(2)+'%</span><span class="barwrap"><span class="bar" style="width:'+
+  bar+'%;background:'+r.color+'"></span></span>'+fmtAmt(r.amount)+
+  '</td>'+(showSc?'<td class="num">'+(r.sc?fmtN(r.sc)+(r.scCount?' x'+int(r.scCount):''):'—')+'</td>':'')+
+  '<td class="num">'+num(r.active).toFixed(2)+'%</td><td class="dps">'+fmtN(r.dps)+'</td><td class="num">'+int(r.deaths)+'</td></tr>';});
+ var scTot=d.rows.reduce(function(s2,r){return s2+num(r.sc);},0);
  h+='<tr class="total"><td class="parse" style="color:#e8d44d">100</td><td>Total</td><td class="amt"><span class="pct">100%</span>'+fmtAmt(d.total)+
-  '</td>'+(showSc?'<td class="num">'+fmtN(scTot)+'</td>':'')+'<td class="num">'+d.dur+'s</td><td class="dps">'+fmtN(d.total/d.dur)+'</td><td></td></tr></tbody></table>';
+  '</td>'+(showSc?'<td class="num">'+fmtN(scTot)+'</td>':'')+'<td class="num">'+int(d.dur)+'s</td><td class="dps">'+fmtN(d.total/d.dur)+'</td><td></td></tr></tbody></table>';
  return h;
 }
-function deathsHtml(){
+function deathsHtml(){var F=obj(window.F);
  var h='<table><thead><tr><th>Time</th><th>Name</th><th>Cause</th><th>Death recap (last 15s)</th></tr></thead><tbody>';
- if(!(F.deaths||[]).length)h+='<tr><td colspan="4">No deaths. Clean.</td></tr>';
- (F.deaths||[]).forEach(function(d){h+='<tr><td>'+esc(d.at)+'</td><td>'+esc(d.name)+'</td><td>'+esc(d.cause)+'</td><td>'+
-  (d.recap&&d.recap.length?d.recap.map(esc).join('<br>'):'<span class="note">no recap recorded</span>')+'</td></tr>';});
- return h+'</tbody></table>';
-}
+ if(!arr(F.deaths).length)h+='<tr><td colspan="4">No deaths. Clean.</td></tr>';
+ arr(F.deaths).forEach(function(d){d=obj(d);
+  h+='<tr><td>'+esc(d.at)+'</td><td>'+esc(d.name)+'</td><td>'+esc(d.cause)+'</td><td>'+
+  (arr(d.recap).length?arr(d.recap).map(function(x){return esc(x);}).join('<br>')
+   :'<span class="note">no recap recorded</span>')+'</td></tr>';});
+ return h+'</tbody></table>';}
 function normalizeSc(F){
  // Pre-v1.10.8 uploads credited the same skillchain to every
  // participant (Darksyn 35,337 x4 + Rygor 30,626 x3 = one set
  // of chains counted twice, total 217k). Remove duplicate SC
  // events (same amount within 2s) from the duplicate holder's
  // dealt/SC/parse/buckets for display. New uploads have no
- // duplicates, so this is a no-op there.
- if(!F||F._scNorm)return F;F._scNorm=1;
+ // duplicates, so this is a no-op there. All amounts coerced:
+ // a crafted fight.json cannot smuggle strings into the math.
+ if(!F||typeof F!='object'||F._scNorm)return F;F._scNorm=1;
  var seen=[],dups=[];
- (F.events||[]).forEach(function(ev){
-  if(ev.kind!='skillchain'||!(ev.amt>0))return;
-  var dup=seen.some(function(s){
-   return s.amt===ev.amt&&Math.abs(s.at-ev.at)<=2;});
-  if(dup)dups.push(ev);else seen.push(ev);});
+ arr(F.events).forEach(function(ev){ev=obj(ev);
+  var amt=num(ev.amt),at=num(ev.at);
+  if(ev.kind!='skillchain'||!(amt>0))return;
+  var dup=seen.some(function(s){return s.amt===amt&&Math.abs(s.at-at)<=2;});
+  if(dup)dups.push({who:ev.who,amt:amt,at:at});else seen.push({amt:amt,at:at});});
  dups.forEach(function(ev){
-  var p=(F.party||[]).filter(function(x){
-   return x.name===ev.who;})[0];
+  var p=arr(F.party).filter(function(x){return obj(x).name===ev.who;})[0];
   if(!p)return;
-  p.dealt=Math.max(0,(p.dealt||0)-ev.amt);
-  p.sc_damage=Math.max(0,(p.sc_damage||0)-ev.amt);
-  p.sc_count=Math.max(0,(p.sc_count||0)-1);
-  if(p.parse&&p.parse.skillchain){
-   p.parse.skillchain.damage=Math.max(0,
-    (p.parse.skillchain.damage||0)-ev.amt);
-   p.parse.skillchain.tally=Math.max(0,
-    (p.parse.skillchain.tally||0)-1);}
-  var b=p.dealt_b||[];
-  for(var s=Math.max(0,ev.at-1);s<=ev.at+1;s++){
-   if((b[s]||0)>=ev.amt){b[s]-=ev.amt;break;}}});
+  p.dealt=Math.max(0,num(p.dealt)-ev.amt);
+  p.sc_damage=Math.max(0,num(p.sc_damage)-ev.amt);
+  p.sc_count=Math.max(0,num(p.sc_count)-1);
+  if(obj(p.parse).skillchain){
+   p.parse.skillchain.damage=Math.max(0,num(p.parse.skillchain.damage)-ev.amt);
+   p.parse.skillchain.tally=Math.max(0,num(p.parse.skillchain.tally)-1);}
+  var b=arr(p.dealt_b),at=int(ev.at);
+  for(var s=Math.max(0,at-1);s<=at+1;s++){
+   if(num(b[s])>=ev.amt){b[s]=num(b[s])-ev.amt;break;}}});
  return F;}
 function wsRows(F){
  // v1.10.8 ws_all: every friendly's WS. Older uploads only
  // have the uploader's ws_efficiency + ws timeline events -
  // rebuild rows from events so the tab is not empty on the
- // other client's copy of the same fight.
- if(F.ws_all&&F.ws_all.length)return F.ws_all;
+ // other client's copy of the same fight. Every numeric field
+ // is coerced here so renderers never interpolate raw JSON.
+ F=obj(F);
+ function clean(w){w=obj(w);return{at:num(w.at),who:w.who,name:w.name,
+  dmg:num(w.dmg),sc:num(w.sc),tp:num(w.tp),miss:!!w.miss,
+  interval:(w.interval==null?null:num(w.interval))};}
+ if(arr(F.ws_all).length)return arr(F.ws_all).map(clean);
  var scByKey={};
- (F.events||[]).forEach(function(ev){
+ arr(F.events).forEach(function(ev){ev=obj(ev);
   if(ev.kind=='skillchain'){
-   var k=ev.who+'@'+ev.at;
-   if(!(k in scByKey))scByKey[k]=ev.amt||0;}});
+   var k=String(ev.who)+'@'+num(ev.at);
+   if(!(k in scByKey))scByKey[k]=num(ev.amt);}});
  var lastByWho={},rows=[];
- (F.events||[]).forEach(function(ev){
+ arr(F.events).forEach(function(ev){ev=obj(ev);
   if(ev.kind!='ws')return;
-  var interval=(ev.who in lastByWho)?ev.at-lastByWho[ev.who]:null;
-  lastByWho[ev.who]=ev.at;
-  rows.push({at:ev.at,who:ev.who,name:ev.detail,dmg:ev.amt||0,
-   sc:scByKey[ev.who+'@'+ev.at]||0,tp:0,miss:false,
-   interval:interval});});
- // uploader TP/interval from ws_efficiency where it matches
- var e=F.ws_efficiency,me=(F.self_job&&F.self_job.name)||F.uploader;
- if(e&&e.list&&rows.length){
+  var at=num(ev.at),who=String(ev.who==null?'':ev.who);
+  var interval=(who in lastByWho)?at-lastByWho[who]:null;
+  lastByWho[who]=at;
+  rows.push({at:at,who:ev.who,name:ev.detail,dmg:num(ev.amt),
+   sc:scByKey[who+'@'+at]||0,tp:0,miss:false,interval:interval});});
+ var e=obj(F.ws_efficiency),me=(obj(F.self_job).name)||F.uploader;
+ if(arr(e.list).length&&rows.length){
   var used={};
-  e.list.forEach(function(w){
+  arr(e.list).forEach(function(w){w=obj(w);
    for(var i=0;i<rows.length;i++){
     if(used[i]||rows[i].who!==me)continue;
-    if(rows[i].at===w.at&&rows[i].name===w.name){
-     used[i]=1;rows[i].tp=w.tp||0;rows[i].sc=w.sc||rows[i].sc;
+    if(rows[i].at===num(w.at)&&rows[i].name===w.name){
+     used[i]=1;rows[i].tp=num(w.tp);rows[i].sc=num(w.sc)||rows[i].sc;
      rows[i].miss=!!w.miss;break;}}});}
- if(!rows.length&&e&&e.list&&e.list.length){
-  rows=e.list.map(function(w){return{at:w.at,who:me,name:w.name,
-   dmg:w.dmg,sc:w.sc,tp:w.tp,miss:w.miss,interval:w.interval};});}
+ if(!rows.length&&arr(e.list).length){
+  rows=arr(e.list).map(function(w){w=obj(w);return clean({at:w.at,who:me,
+   name:w.name,dmg:w.dmg,sc:w.sc,tp:w.tp,miss:w.miss,interval:w.interval});});}
  return rows;}
-function wsHtml(F){F=F||window.F;
- var e=F.ws_efficiency,rows=wsRows(F);
+function wsHtml(F){F=obj(F||window.F);
+ var e=obj(F.ws_efficiency),rows=wsRows(F);
  if(!rows.length){
-  // parse fallback: any party member's WS totals
-  var any=(F.party||[]).filter(function(p){
-   return p.parse&&p.parse.ws&&p.parse.ws.tally;});
+  var any=arr(F.party).filter(function(p){
+   return obj(obj(p).parse).ws&&num(obj(obj(p).parse).ws.tally);});
   if(any.length){
    var fh='<p class="note">No per-WS rows in this upload; weapon skill totals from parse data (TP not captured):</p>';
-   any.forEach(function(p){var ws=p.parse.ws;
-    fh+='<h3>'+esc(p.name)+'</h3><p>WS x'+ws.tally+
-     ' &middot; total '+fmtN(ws.damage||0)+' dmg &middot; misses '+(ws.miss||0)+'</p>';
+   any.forEach(function(p){p=obj(p);var ws=obj(obj(p.parse).ws);
+    fh+='<h3>'+esc(p.name)+'</h3><p>WS x'+int(ws.tally)+
+     ' &middot; total '+fmtN(ws.damage)+' dmg &middot; misses '+int(ws.miss)+'</p>';
     fh+='<table><thead><tr><th>WS</th><th>Uses</th><th>Damage</th><th>Avg</th><th>Max</th><th>Miss</th></tr></thead><tbody>';
-    Object.keys(ws.abilities||{}).map(function(k){return{name:k,a:ws.abilities[k]};})
-     .sort(function(x,y){return (y.a.damage||0)-(x.a.damage||0);})
+    Object.keys(obj(ws.abilities)).map(function(k){return{name:k,a:obj(ws.abilities[k])};})
+     .sort(function(x,y){return num(y.a.damage)-num(x.a.damage);})
      .forEach(function(row){var a=row.a;
-      fh+='<tr><td>'+esc(row.name)+'</td><td>'+a.tally+'</td><td class="num">'+fmtN(a.damage||0)+
-       '</td><td class="num">'+fmtN((a.damage||0)/Math.max(1,a.tally-(a.miss||0)))+
-       '</td><td class="num">'+fmtN(a.max||0)+'</td><td>'+(a.miss||0)+'</td></tr>';});
+      fh+='<tr><td>'+esc(row.name)+'</td><td>'+int(a.tally)+'</td><td class="num">'+fmtN(a.damage)+
+       '</td><td class="num">'+fmtN(num(a.damage)/Math.max(1,num(a.tally)-num(a.miss)))+
+       '</td><td class="num">'+fmtN(a.max)+'</td><td>'+int(a.miss)+'</td></tr>';});
     fh+='</tbody></table>';});
    return fh;}
   return '<p class="note">No weapon skills recorded in this fight.</p>';}
  var h='';
- if(e&&e.count)h+='<p>'+esc((F.self_job&&F.self_job.name)||F.uploader||'Uploader')+
-  ': WS x'+e.count+' &middot; avg '+fmtN(e.avg_dmg)+' dmg &middot; <b>'+
+ if(num(e.count))h+='<p>'+esc((obj(F.self_job).name)||F.uploader||'Uploader')+
+  ': WS x'+int(e.count)+' &middot; avg '+fmtN(e.avg_dmg)+' dmg &middot; <b>'+
   fmtN(e.dmg_per_1000tp)+' dmg/1000 TP</b> &middot; avg TP '+fmtN(e.avg_tp)+
-  ' &middot; misses '+(e.misses||0)+' &middot; held 2000+ TP x'+(e.held_2000||0)+'</p>';
+  ' &middot; misses '+int(e.misses)+' &middot; held 2000+ TP x'+int(e.held_2000)+'</p>';
  h+='<p class="note">All party weapon skills. TP is only observable for the recording character.</p>';
  h+='<table><thead><tr><th>At</th><th>Who</th><th>WS</th><th>Damage</th><th>SC</th><th>TP</th><th>dmg/1000TP</th><th>Interval</th></tr></thead><tbody>';
  rows.forEach(function(w){
-  h+='<tr><td>'+fmtT(w.at||0)+'</td><td>'+esc(w.who||'')+'</td><td>'+esc(w.name)+(w.miss?' MISS':'')+
-  '</td><td class="num">'+fmtN(w.dmg||0)+'</td><td class="num">'+fmtN(w.sc||0)+
+  h+='<tr><td>'+fmtT(w.at)+'</td><td>'+esc(w.who||'')+'</td><td>'+esc(w.name)+(w.miss?' MISS':'')+
+  '</td><td class="num">'+fmtN(w.dmg)+'</td><td class="num">'+fmtN(w.sc)+
   '</td><td class="num">'+(w.tp?fmtN(w.tp):'-')+'</td><td class="num">'+
-  (w.tp?fmtN(((w.dmg||0)+(w.sc||0))/(w.tp/1000)):'-')+'</td><td class="num">'+
-  (w.interval==null?'-':w.interval+'s')+'</td></tr>';});
+  (w.tp?fmtN((w.dmg+w.sc)/(w.tp/1000)):'-')+'</td><td class="num">'+
+  (w.interval==null?'-':int(w.interval)+'s')+'</td></tr>';});
  return h+'</tbody></table>';}
 function parseHtml(F){
- var party=(F.party||[]).filter(function(p){return p.parse;});
- if(F.features&&F.features.parse===false)
+ F=obj(F);
+ var party=arr(F.party).filter(function(p){return obj(p).parse;});
+ if(obj(F.features).parse===false)
   return '<p class="note">Parse stats off for this fight (//coach feature parse on).</p>';
  if(!party.length)
   return '<p class="note">No parse data (older fight, before v1.10).</p>';
- party.sort(function(a,b){return (b.dealt||0)-(a.dealt||0);});
- function pc(n,d){return d>0?(n*100/d).toFixed(1)+'%':'-';}
- function av(t,n){return n>0?fmtN(t/n):'-';}
+ party=party.slice().sort(function(a,b){return num(obj(b).dealt)-num(obj(a).dealt);});
+ function pc(n,d){n=num(n);d=num(d);return d>0?(n*100/d).toFixed(1)+'%':'-';}
+ function av(t,n){t=num(t);n=num(n);return n>0?fmtN(t/n):'-';}
  var h='<p class="note">Per-player parse stats. Classification adapted from Parse v1.64 by Flippant (BSD 3-Clause). Ability tally is per target hit. Multi = swings per round by hand; killing blow truncates a round.</p>';
- party.forEach(function(p){
-  var pr=p.parse,m=pr.melee||{},r=pr.ranged||{},d=pr.defense||{};
+ party.forEach(function(p){p=obj(p);
+  var pr=obj(p.parse),m=obj(pr.melee),r=obj(pr.ranged),d=obj(pr.defense);
   h+='<h3>'+esc(p.name)+(p.job?' <span class="note">'+esc(jobLabel(p))+'</span>':'')+'</h3>';
   h+='<table><thead><tr><th>Stat</th><th>Melee</th><th>Ranged</th></tr></thead><tbody>'+
-   '<tr><td>Accuracy</td><td>'+pc(m.hit,(m.hit||0)+(m.miss||0))+' ('+(m.hit||0)+'/'+((m.hit||0)+(m.miss||0))+')</td><td>'+pc(r.hit,(r.hit||0)+(r.miss||0))+' ('+(r.hit||0)+'/'+((r.hit||0)+(r.miss||0))+')</td></tr>'+
-   '<tr><td>Crit rate</td><td>'+pc(m.crit,m.hit)+' ('+(m.crit||0)+')</td><td>'+pc(r.crit,r.hit)+' ('+(r.crit||0)+')</td></tr>'+
+   '<tr><td>Accuracy</td><td>'+pc(m.hit,num(m.hit)+num(m.miss))+' ('+int(m.hit)+'/'+int(num(m.hit)+num(m.miss))+')</td><td>'+pc(r.hit,num(r.hit)+num(r.miss))+' ('+int(r.hit)+'/'+int(num(r.hit)+num(r.miss))+')</td></tr>'+
+   '<tr><td>Crit rate</td><td>'+pc(m.crit,m.hit)+' ('+int(m.crit)+')</td><td>'+pc(r.crit,r.hit)+' ('+int(r.crit)+')</td></tr>'+
    '<tr><td>Avg hit / crit</td><td>'+av(m.damage,m.hit)+' / '+av(m.crit_damage,m.crit)+'</td><td>'+av(r.damage,r.hit)+' / '+av(r.crit_damage,r.crit)+'</td></tr>'+
-   '<tr><td>Damage</td><td>'+fmtN(m.damage||0)+'</td><td>'+fmtN(r.damage||0)+'</td></tr></tbody></table>';
-  function multi(label,mm){mm=mm||{};var counts=[];
-   for(var n=1;n<=8;n++){var c=(mm.counts||{})[n]||(mm.counts||{})[String(n)]||0;
-    if(c)counts.push(n+'x:'+c);}
-   return label+' '+(mm.rounds?(mm.swings/mm.rounds).toFixed(2):'0.00')+'/round ('+(mm.rounds||0)+' rounds, '+(mm.swings||0)+' swings) '+counts.join(' ');}
+   '<tr><td>Damage</td><td>'+fmtN(m.damage)+'</td><td>'+fmtN(r.damage)+'</td></tr></tbody></table>';
+  function multi(label,mm){mm=obj(mm);var counts=[],c=obj(mm.counts);
+   for(var n=1;n<=8;n++){var v=int(c[n]!=null?c[n]:c[String(n)]);
+    if(v)counts.push(n+'x:'+v);}
+   var rounds=num(mm.rounds),swings=num(mm.swings);
+   return label+' '+(rounds?(swings/rounds).toFixed(2):'0.00')+'/round ('+int(rounds)+' rounds, '+int(swings)+' swings) '+counts.join(' ');}
   h+='<p>'+multi('Multi main',pr.multi_main)+'<br>'+multi('Multi off',pr.multi_off)+'</p>';
-  h+='<p>Add. effect '+fmtN((pr.add_effect||{}).damage||0)+' x'+((pr.add_effect||{}).tally||0)+
-   ' &middot; Spike/counter '+fmtN((pr.spike||{}).damage||0)+' x'+((pr.spike||{}).tally||0)+
-   ' &middot; Skillchain '+fmtN((pr.skillchain||{}).damage||0)+' x'+((pr.skillchain||{}).tally||0)+'</p>';
-  if(d.incoming)h+='<p>Defense: incoming '+d.incoming+' &middot; evade '+pc(d.evade,d.incoming)+' ('+(d.evade||0)+
-   ') &middot; parry '+pc(d.parry,d.incoming-(d.evade||0))+' ('+(d.parry||0)+
-   ') &middot; block '+pc(d.block,d.incoming-(d.evade||0)-(d.parry||0))+' ('+(d.block||0)+
-   ') &middot; intimidate '+(d.intimidate||0)+' &middot; absorb '+(d.absorb||0)+
-   ' &middot; retaliation '+(d.retaliation||0)+'/'+(d.retaliation_denom||0)+' ('+fmtN(d.retaliation_damage||0)+' dmg)</p>';
+  h+='<p>Add. effect '+fmtN(obj(pr.add_effect).damage)+' x'+int(obj(pr.add_effect).tally)+
+   ' &middot; Spike/counter '+fmtN(obj(pr.spike).damage)+' x'+int(obj(pr.spike).tally)+
+   ' &middot; Skillchain '+fmtN(obj(pr.skillchain).damage)+' x'+int(obj(pr.skillchain).tally)+'</p>';
+  if(num(d.incoming))h+='<p>Defense: incoming '+int(d.incoming)+' &middot; evade '+pc(d.evade,d.incoming)+' ('+int(d.evade)+
+   ') &middot; parry '+pc(d.parry,num(d.incoming)-num(d.evade))+' ('+int(d.parry)+
+   ') &middot; block '+pc(d.block,num(d.incoming)-num(d.evade)-num(d.parry))+' ('+int(d.block)+
+   ') &middot; intimidate '+int(d.intimidate)+' &middot; absorb '+int(d.absorb)+
+   ' &middot; retaliation '+int(d.retaliation)+'/'+int(d.retaliation_denom)+' ('+fmtN(d.retaliation_damage)+' dmg)</p>';
   [['Weapon Skills',pr.ws],['Job Abilities',pr.ja],['Spells',pr.spell],['Magic Bursts',pr.mb]].forEach(function(cat){
-   var b=cat[1]||{};if(!b.tally)return;
+   var b=obj(cat[1]);if(!num(b.tally))return;
    h+='<h4>'+cat[0]+'</h4><table><thead><tr><th>Ability</th><th>Uses</th><th>Damage</th><th>Avg</th><th>Max</th><th>Miss</th></tr></thead><tbody>';
-   Object.keys(b.abilities||{}).map(function(k){return{name:k,a:b.abilities[k]};})
-    .sort(function(x,y){return (y.a.damage||0)-(x.a.damage||0);})
+   Object.keys(obj(b.abilities)).map(function(k){return{name:k,a:obj(b.abilities[k])};})
+    .sort(function(x,y){return num(y.a.damage)-num(x.a.damage);})
     .forEach(function(row){var a=row.a;
-     h+='<tr><td>'+esc(row.name)+'</td><td>'+a.tally+'</td><td>'+fmtN(a.damage||0)+'</td><td>'+
-      av(a.damage,a.tally-(a.miss||0))+'</td><td>'+fmtN(a.max||0)+'</td><td>'+(a.miss||0)+'</td></tr>';});
+     h+='<tr><td>'+esc(row.name)+'</td><td>'+int(a.tally)+'</td><td>'+fmtN(a.damage)+'</td><td>'+
+      av(a.damage,num(a.tally)-num(a.miss))+'</td><td>'+fmtN(a.max)+'</td><td>'+int(a.miss)+'</td></tr>';});
    h+='</tbody></table>';});
-  var enf=pr.enfeeble||{};
-  if((enf.land||0)+(enf.resist||0)>0){
+  var enf=obj(pr.enfeeble);
+  if(num(enf.land)+num(enf.resist)>0){
    h+='<h4>Enfeebles</h4><table><thead><tr><th>Spell</th><th>Landed</th><th>Resisted</th><th>Land %</th></tr></thead><tbody>';
-   Object.keys(enf.abilities||{}).sort().forEach(function(k){var e=enf.abilities[k];
-    h+='<tr><td>'+esc(k)+'</td><td>'+e.land+'</td><td>'+e.resist+'</td><td>'+pc(e.land,e.land+e.resist)+'</td></tr>';});
+   Object.keys(obj(enf.abilities)).sort().forEach(function(k){var e=obj(enf.abilities[k]);
+    h+='<tr><td>'+esc(k)+'</td><td>'+int(e.land)+'</td><td>'+int(e.resist)+'</td><td>'+pc(e.land,num(e.land)+num(e.resist))+'</td></tr>';});
    h+='</tbody></table>';}
  });
  return h;
 }
-function buffsHtml(){
- var dur=Math.max(1,F.sample_secs||F.duration||1);
- var groups=F.party_buffs||{};
- if(!Object.keys(groups).length&&F.buffs&&Object.keys(F.buffs).length)
-  groups={'You':F.buffs};
+function buffsHtml(){var F=obj(window.F);
+ var dur=Math.min(86400,Math.max(1,num(F.sample_secs)||num(F.duration)||1));
+ var groups=obj(F.party_buffs);
+ if(!Object.keys(groups).length&&Object.keys(obj(F.buffs)).length)groups={'You':obj(F.buffs)};
  var h='<p class="note">Buff uptime by player (trust buffs may not be reported).</p>';
  var names=Object.keys(groups).sort();
  if(!names.length)return h+'<p>No buff data.</p>';
- names.forEach(function(who){
-  var bs=Object.keys(groups[who]||{}).map(function(k){return{name:k,secs:groups[who][k]};})
+ function buffTable(who,map,color){
+  var bs=Object.keys(obj(map)).map(function(k){return{name:k,secs:num(map[k])};})
    .sort(function(a,b){return b.secs-a.secs;});
-  if(!bs.length)return;
-  h+='<h3>'+esc(who)+'</h3><table><thead><tr><th>Buff</th><th class="amt">Uptime</th></tr></thead><tbody>';
-  bs.forEach(function(b){var p=Math.min(100,b.secs*100/dur);
-   h+='<tr><td>'+esc(b.name)+'</td><td class="amt"><span class="pct">'+p.toFixed(1)+
-   '%</span><span class="barwrap"><span class="bar" style="width:'+p+'%;background:#7cb342"></span></span>'+
-   Math.round(b.secs)+'s</td></tr>';});
-  h+='</tbody></table>';});
- var dg=F.party_debuffs||{},dn=Object.keys(dg).filter(function(k){return Object.keys(dg[k]||{}).length;}).sort();
- if(dn.length){
-  h+='<h3>Debuff uptime by player</h3>';
-  dn.forEach(function(who){
-   var bs=Object.keys(dg[who]).map(function(k){return{name:k,secs:dg[who][k]};}).sort(function(a,b){return b.secs-a.secs;});
-   h+='<h3>'+esc(who)+'</h3><table><thead><tr><th>Debuff</th><th class="amt">Uptime</th></tr></thead><tbody>';
-   bs.forEach(function(b){var pp=Math.min(100,b.secs*100/dur);
-    h+='<tr><td>'+esc(b.name)+'</td><td class="amt"><span class="pct">'+pp.toFixed(1)+
-    '%</span><span class="barwrap"><span class="bar" style="width:'+pp+'%;background:#e87fb1"></span></span>'+
-    Math.round(b.secs)+'s</td></tr>';});
-   h+='</tbody></table>';});
- }
+  if(!bs.length)return '';
+  var t='<h3>'+esc(who)+'</h3><table><thead><tr><th>Buff</th><th class="amt">Uptime</th></tr></thead><tbody>';
+  bs.forEach(function(b){var p=Math.max(0,Math.min(100,b.secs*100/dur));
+   t+='<tr><td>'+esc(b.name)+'</td><td class="amt"><span class="pct">'+p.toFixed(1)+
+   '%</span><span class="barwrap"><span class="bar" style="width:'+p+'%;background:'+color+'"></span></span>'+
+   int(b.secs)+'s</td></tr>';});
+  return t+'</tbody></table>';}
+ names.forEach(function(who){h+=buffTable(who,groups[who],'#7cb342');});
+ var dg=obj(F.party_debuffs),dn=Object.keys(dg).filter(function(k){return Object.keys(obj(dg[k])).length;}).sort();
+ if(dn.length){h+='<h3>Debuff uptime by player</h3>';
+  dn.forEach(function(who){h+=buffTable(who,dg[who],'#e87fb1');});}
  return h;
 }
-function rolling(d){var o=[],s=0;for(var i=0;i<d.length;i++){s+=d[i]||0;if(i>=10)s-=d[i-10]||0;o.push(s/Math.min(10,i+1));}return o;}
-function fmtT(s){return Math.floor(s/60)+':'+('0'+(s%60)).slice(-2);}
+function rolling(d){var o=[],s=0,b=arr(d);for(var i=0;i<b.length;i++){s+=num(b[i]);if(i>=10)s-=num(b[i-10]);o.push(s/Math.min(10,i+1));}return o;}
+function fmtT(s){s=Math.max(0,int(s));var m=Math.floor(s/60);return m+':'+('0'+(s%60)).slice(-2);}
 function draw(){
  var d=rows(cur), dur=d.dur, cv=document.getElementById('cv'), ctx=cv.getContext('2d');
  var W=cv.width,H=cv.height,L=34,R=52,T=14,B=30;
@@ -368,22 +408,22 @@ function draw(){
  ctx.restore();ctx.textAlign='left';
  var step=dur>240?60:(dur>90?30:10);
  for(var t=0;t<=dur;t+=step){ctx.fillText(fmtT(t),L+(W-L-R)*t/dur-12,H-8);}
- (F.phases||[]).forEach(function(ph){var x=L+(W-L-R)*ph.at/dur;
+ arr(F.phases).forEach(function(ph){ph=obj(ph);var x=L+(W-L-R)*num(ph.at)/dur;
   ctx.strokeStyle='#fdd835';ctx.setLineDash([4,4]);ctx.beginPath();
   ctx.moveTo(x,T);ctx.lineTo(x,H-B);ctx.stroke();ctx.setLineDash([]);
-  ctx.fillStyle='#fdd835';ctx.fillText(ph.name,x+3,T+12);ctx.fillStyle='#888';});
+  ctx.fillStyle='#fdd835';ctx.fillText(String(ph.name==null?'':ph.name),x+3,T+12);ctx.fillStyle='#888';});
  if(CMP&&cur=='dealt'){var cd=rolling(CMP.total_b||[]);
   ctx.strokeStyle='#fff';ctx.setLineDash([6,4]);ctx.lineWidth=1.6;ctx.beginPath();
   cd.forEach(function(v,i){var x=L+(W-L-R)*i/Math.max(1,dur-1),
    y=T+(H-T-B)*(1-v/max);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
   ctx.stroke();ctx.setLineDash([]);}
- if(F.boss_hp&&F.boss_hp.length&&shown[cur+':Boss HP%']!==false){
+ if(arr(F.boss_hp).length&&shown[cur+':Boss HP%']!==false){
   ctx.strokeStyle='#ff8a8a';ctx.setLineDash([3,3]);ctx.lineWidth=1.6;ctx.beginPath();
-  F.boss_hp.forEach(function(p,i){var x=L+(W-L-R)*p.at/dur,y=T+(H-T-B)*(1-p.hpp/100);
+  arr(F.boss_hp).forEach(function(p,i){p=obj(p);var x=L+(W-L-R)*num(p.at)/dur,y=T+(H-T-B)*(1-num(p.hpp)/100);
    i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
   ctx.stroke();ctx.setLineDash([]);
   lines.push({name:'Boss HP%',color:'#ff8a8a',boss:true,
-   d:F.boss_hp.reduce(function(a,p){a[p.at]=p.hpp;return a;},[])});
+   d:arr(F.boss_hp).reduce(function(a,p){a[int(obj(p).at)]=num(obj(p).hpp);return a;},[])});
  }
  lines.forEach(function(l){
   if(l.boss||shown[cur+':'+l.name]===false)return;
@@ -423,9 +463,9 @@ function draw(){
    ctx.arc(px,py,l.name=='Total'?4:3,0,7);ctx.fill();
    rows.push({name:l.name,color:l.color,v:v});});
   rows.sort(function(a,b){return b.v-a.v;});
-  if(F.boss_hp&&F.boss_hp.length&&shown[cur+':Boss HP%']!==false){
-   var bp=null;F.boss_hp.forEach(function(p){if(p.at<=sec)bp=p;});
-   if(bp)rows.push({name:'Boss HP%',color:'#ff8a8a',v:bp.hpp,suffix:'%'});}
+  if(arr(F.boss_hp).length&&shown[cur+':Boss HP%']!==false){
+   var bp=null;arr(F.boss_hp).forEach(function(p){if(num(obj(p).at)<=sec)bp=obj(p);});
+   if(bp)rows.push({name:'Boss HP%',color:'#ff8a8a',v:num(bp.hpp),suffix:'%'});}
   tt.innerHTML='<div class="tt-time">'+fmtT(sec)+'</div>'+rows.map(function(r){
    return '<div class="tt-row"><span style="color:'+r.color+'">'+
     esc(r.name)+':</span><b>'+fmtN(r.v)+(r.suffix||'')+'</b></div>';}).join('');
@@ -440,64 +480,82 @@ function draw(){
 })();
 function render(){
  document.getElementById('report').style.display='';
- document.getElementById('title').textContent=(F.target||'Fight')+(diffOf(F)?' ['+diffOf(F)+']':'');
- var sub=(F.category||'Other')+(diffOf(F)?' '+diffOf(F)+' - '+DIFF_LABEL[diffOf(F)]:'')+' · '+(F.zone?F.zone+' · ':'')+(F.self_job&&F.self_job.job?jobLabel(F.self_job)+' · ':'');
- if(F.session){var st=F.session;
-  sub+='Session '+fmtT(F.duration||0)+' · kills '+(st.kills||0)+' ('+Math.round(st.kills_per_hour||0)+'/hr) · EP '+(st.ep||0)+' ('+Math.round(st.ep_per_hour||0)+'/hr) · downtime '+(st.downtime_secs||0)+'s ('+Math.round(st.downtime_pct||0)+'%, longest '+(st.longest_gap_secs||0)+'s)';
- }else sub+='Entire Fight '+fmtT(F.duration||0);
+ document.getElementById('title').textContent=String(obj(F).target||'Fight')+(diffOf(F)?' ['+diffOf(F)+']':'');
+ var cat=KNOWN_CATS.indexOf(obj(F).category)>=0?F.category:'Other';
+ var sub=cat+(diffOf(F)?' '+diffOf(F)+' - '+DIFF_LABEL[diffOf(F)]:'')+' · '+(F.zone?String(F.zone)+' · ':'')+(obj(F.self_job).job?jobLabel(F.self_job)+' · ':'');
+ if(F.session){var st=obj(F.session);
+  sub+='Session '+fmtT(F.duration)+' · kills '+fmtN(st.kills)+' ('+fmtN(st.kills_per_hour)+'/hr) · EP '+fmtN(st.ep)+' ('+fmtN(st.ep_per_hour)+'/hr) · downtime '+fmtN(st.downtime_secs)+'s ('+fmtN(st.downtime_pct)+'%, longest '+fmtN(st.longest_gap_secs)+'s)';
+ }else sub+='Entire Fight '+fmtT(F.duration);
+ var _tot=0;arr(F.party).forEach(function(p){_tot+=num(obj(p).dealt);});
+ sub+=' · normalized total '+fmtN(_tot/Math.max(1,num(F.duration)||1))+' DPS';
  document.getElementById('subtitle').textContent=sub+' · BattleCoach party parse';
  var units={dealt:'DPS',taken:'Taken/s',healed:'HPS'};
  document.getElementById('graphwrap').style.display=(cur=='deaths'||cur=='buffs'||cur=='ws'||cur=='parse'||cur=='timeline')?'none':'';
  var bk=document.getElementById('bestkill');
- if(bk)bk.style.display=(F.features&&F.features.bestkill===false)?'none':'';
+ if(bk)bk.style.display=(obj(F.features).bestkill===false)?'none':'';
  document.getElementById('tabbody').innerHTML=
   cur=='deaths'?deathsHtml():cur=='buffs'?buffsHtml():cur=='ws'?wsHtml():cur=='parse'?parseHtml(F):cur=='timeline'?timelineHtml():tableHtml(cur,units[cur]);
+ if(cur=='timeline'){
+  document.querySelectorAll('[data-tl]').forEach(function(b){
+   b.addEventListener('click',function(){window._tlFilter=b.getAttribute('data-tl');render();});});}
  if(units[cur])draw();
 }
-function idleGaps(p){var gaps=[],start=null;
- for(var s=0;s<F.duration;s++){var v=(p.dealt_b||[])[s]||0;
+function idleGaps(p){var F=obj(window.F);p=obj(p);
+ var dur=Math.min(86400,Math.max(0,int(F.duration))),gaps=[],start=null;
+ for(var s=0;s<dur;s++){var v=num(arr(p.dealt_b)[s]);
   if(v<=0&&start===null)start=s;
-  if((v>0||s==F.duration-1)&&start!==null){var end=v>0?s:s+1;
-   if(end-start>=5)gaps.push(fmtT(start)+'-'+fmtT(end)+' ('+(end-start)+'s)');
-   start=null;}}
+  if((v>0||s==dur-1)&&start!==null){var end=v>0?s:s+1;
+   if(end-start>=5)gaps.push(fmtT(start)+'-'+fmtT(end)+' ('+(end-start)+'s)');start=null;}}
  return gaps;}
-function timelineHtml(){
+function timelineHtml(){var F=obj(window.F);
+ var dur=Math.min(86400,Math.max(1,num(F.duration)||1));
  var h='<h3>Phases</h3>';
- if(!(F.phases||[]).length)h+='<p class="note">No phase markers. In game: //coach phase Aminon 75% at each phase change.</p>';
- else{h+='<table><tr><th>At</th><th>Phase</th><th>Phase DPS (to next)</th></tr>';
-  F.phases.forEach(function(ph,i){
-   var end=i+1<F.phases.length?F.phases[i+1].at:F.duration,tot=0;
-   (F.party||[]).forEach(function(p){for(var s=ph.at;s<end;s++)tot+=(p.dealt_b||[])[s]||0;});
-   h+='<tr><td>'+fmtT(ph.at)+'</td><td>'+esc(ph.name)+'</td><td>'+Math.round(tot/Math.max(1,end-ph.at))+'</td></tr>';});
-  h+='</table>';}
- h+='<h3>Idle gaps per player (5s+ no damage)</h3><table><tr><th>Name</th><th>Gaps</th></tr>';
- (F.party||[]).forEach(function(p){var g=idleGaps(p);
+ if(!arr(F.phases).length)h+='<p class="note">No phase markers. In game: //coach phase Aminon 75% at each phase change.</p>';
+ else{h+='<table><thead><tr><th>At</th><th>Phase</th><th>Phase DPS (to next)</th></tr></thead><tbody>';
+  arr(F.phases).forEach(function(ph,i){ph=obj(ph);
+   var at=Math.max(0,int(ph.at));
+   var end=i+1<arr(F.phases).length?Math.max(at,int(obj(arr(F.phases)[i+1]).at)):dur,tot=0;
+   arr(F.party).forEach(function(p){var b=arr(obj(p).dealt_b);
+    for(var s=at;s<Math.min(end,86400);s++)tot+=num(b[s]);});
+   h+='<tr><td>'+fmtT(at)+'</td><td>'+esc(ph.name)+'</td><td>'+fmtN(tot/Math.max(1,end-at))+'</td></tr>';});
+  h+='</tbody></table>';}
+ h+='<h3>Idle gaps per player (5s+ no damage)</h3><table><thead><tr><th>Name</th><th>Gaps</th></tr></thead><tbody>';
+ arr(F.party).forEach(function(p){p=obj(p);var g=idleGaps(p);
   h+='<tr><td>'+esc(p.name)+'</td><td>'+(g.length?g.join(', '):'none')+'</td></tr>';});
  var tf=window._tlFilter||'all';
- h+='</table><h3>Mechanic timeline</h3><p>'+
+ h+='</tbody></table><h3>Mechanic timeline</h3><p>'+
   ['all','mechanic','ws','ja','skillchain','death','spike'].map(function(k){
-   return '<button onclick="window._tlFilter=\''+k+'\';render()"'+
-    (tf==k?' style="color:#fff;border-color:#7ec8f7"':'')+'>'+k+'</button>';}).join(' ')+'</p>'+
-  '<table><tr><th>At</th><th>Kind</th><th>Who</th><th>Detail</th><th>Amount</th></tr>';
- (F.events||[]).filter(function(ev){return tf=='all'||ev.kind==tf;}).forEach(function(ev){
-  h+='<tr><td>'+fmtT(ev.at)+'</td><td>'+esc(ev.kind)+'</td><td>'+esc(ev.who)+'</td><td>'+esc(ev.detail)+'</td><td>'+(ev.amt||'')+'</td></tr>';});
- if(!(F.events||[]).length)h+='<tr><td colspan="5">No timeline events recorded.</td></tr>';
- return h+'</table>';
-}
+   return '<button data-tl="'+k+'"'+(tf==k?' style="color:#fff;border-color:#7ec8f7"':'')+'>'+k+'</button>';}).join(' ')+'</p>'+
+  '<table><thead><tr><th>At</th><th>Kind</th><th>Who</th><th>Detail</th><th>Amount</th></tr></thead><tbody>';
+ var seenSc={},shown=0;
+ arr(F.events).filter(function(ev){return tf=='all'||obj(ev).kind==tf;}).forEach(function(ev){ev=obj(ev);
+  var amt=num(ev.amt),at=num(ev.at);
+  if(ev.kind=='skillchain'){
+   // pre-v1.10.8 uploads credited the same SC to every
+   // participant; show it once
+   var k=amt+'@'+Math.round(at/2);
+   if(seenSc[k])return;seenSc[k]=1;}
+  var detail=ev.detail==null?'':String(ev.detail);
+  if(ev.kind=='skillchain'&&detail&&detail.indexOf('(')<0&&
+     ['Light','Darkness','Gravitation','Fragmentation','Distortion','Fusion','Compression','Liquefaction','Induration','Reverberation','Transfixion','Scission','Detonation','Impaction','Radiance','Umbra'].indexOf(detail)<0)
+   detail='closed by '+detail;
+  shown++;
+  h+='<tr><td>'+fmtT(at)+'</td><td>'+esc(ev.kind)+'</td><td>'+esc(ev.who)+'</td><td>'+esc(detail)+'</td><td class="num">'+(amt?fmtN(amt):'')+'</td></tr>';});
+ if(!shown)h+='<tr><td colspan="5">No timeline events recorded.</td></tr>';
+ return h+'</tbody></table>';}
 var curMeta=null;
-function normTarget(t){return String(t||'').toLowerCase().replace(/\s+/g,' ').trim();}
+function normTarget(t){return String(t==null?'':t).toLowerCase().replace(/\s+/g,' ').trim();}
 function bestKillMeta(){
- var metas=window._fightMetas||[];
+ var metas=arr(window._fightMetas).filter(function(m){return m&&typeof m=='object';});
  if(!F||!metas.length)return null;
- var cat=F.category||(curMeta?metaCat(curMeta):'Other');
+ var cat=KNOWN_CATS.indexOf(F.category)>=0?F.category:(curMeta?metaCat(curMeta):'Other');
  var cands=metas.filter(function(m){
-  return !m.session&&m.duration>0&&metaCat(m)==cat&&
+  return !m.session&&durOf(m)>0&&metaCat(m)==cat&&
    (!diffOf(F)||diffOf(m)==diffOf(F))&&
    normTarget(m.target)==normTarget(F.target)&&
    (!curMeta||m.id!=curMeta.id)&&
-   !(m.started&&F.started&&m.started==F.started);});
- cands.sort(function(a,b){return (a.duration-b.duration)||
-  ((b.total_dps||0)-(a.total_dps||0));});
+   !(num(m.started)&&num(F.started)&&num(m.started)==num(F.started));});
+ cands.sort(function(a,b){return (durOf(a)-durOf(b))||(dpsOf(b)-dpsOf(a));});
  return cands[0]||null;
 }
 function compareBestKill(){
@@ -513,7 +571,7 @@ function compareBestKill(){
  fetchFight(m).then(function(f){
   compareWith(f);
   st.textContent='Compared vs best other kill: '+(m.player||'Unknown')+
-   ' '+fmtT(m.duration)+' ('+(m.total_dps||'?')+' DPS).';
+   ' '+fmtT(m.duration)+' ('+fmtN(dpsOf(m))+' DPS).';
  }).catch(function(e){st.textContent=e.message;});
 }
 function load(obj,meta){curMeta=meta||null;
@@ -566,20 +624,23 @@ document.getElementById('sample').onclick=function(){
 };
 function compareWith(o){
  normalizeSc(o);try{
-  var tb=[];for(var s=0;s<o.duration;s++){var v=0;
-   (o.party||[]).forEach(function(p){v+=(p.dealt_b||[])[s]||0;});tb.push(v);}
+  if(!o||!Array.isArray(o.party))throw new Error('Not a BattleCoach fight.json (no party array).');
+  var oDur=Math.min(86400,Math.max(1,num(o.duration)||1));
+  var fDur=Math.min(86400,Math.max(1,num(obj(F).duration)||1));
+  var tb=[];for(var s=0;s<oDur;s++){var v=0;
+   arr(o.party).forEach(function(p){v+=num(arr(obj(p).dealt_b)[s]);});tb.push(v);}
   CMP={data:o,total_b:tb};
-  var curTot=0;(F.party||[]).forEach(function(p){curTot+=p.dealt||0;});
-  var cmpTot=0;(o.party||[]).forEach(function(p){cmpTot+=p.dealt||0;});
-  var h='<p>Kill speed: this '+fmtT(F.duration)+' ('+Math.round(curTot/F.duration)+
-   ' DPS) vs compare '+fmtT(o.duration)+' ('+Math.round(cmpTot/o.duration)+' DPS), delta '+
-   (F.duration-o.duration)+'s. White dashed = compare total.</p>';
+  var curTot=0;arr(obj(F).party).forEach(function(p){curTot+=num(obj(p).dealt);});
+  var cmpTot=0;arr(o.party).forEach(function(p){cmpTot+=num(obj(p).dealt);});
+  var h='<p>Kill speed: this '+fmtT(fDur)+' ('+fmtN(curTot/fDur)+
+   ' DPS) vs compare '+fmtT(oDur)+' ('+fmtN(cmpTot/oDur)+' DPS), delta '+
+   int(fDur-oDur)+'s. White dashed = compare total.</p>';
   h+='<table><tr><th>Name</th><th>This DPS</th><th>Compare DPS</th><th>Delta</th></tr>';
-  var byName={};(o.party||[]).forEach(function(p){byName[p.name]=p;});
-  (F.party||[]).forEach(function(p){var c=byName[p.name];
-   var a=p.dealt/F.duration,b=c?c.dealt/o.duration:0;
-   h+='<tr><td>'+esc(p.name)+'</td><td>'+Math.round(a)+'</td><td>'+(c?Math.round(b):'-')+
-    '</td><td>'+(c?Math.round(a-b):'-')+'</td></tr>';});
+  var byName={};arr(o.party).forEach(function(p){byName[obj(p).name]=obj(p);});
+  arr(obj(F).party).forEach(function(p){p=obj(p);var c=byName[p.name];
+   var a=num(p.dealt)/fDur,b=c?num(c.dealt)/oDur:0;
+   h+='<tr><td>'+esc(p.name)+'</td><td>'+fmtN(a)+'</td><td>'+(c?fmtN(b):'-')+
+    '</td><td>'+(c?fmtN(a-b):'-')+'</td></tr>';});
   document.getElementById('cmpout').innerHTML=h+'</table>';draw();
  }catch(e){document.getElementById('cmpout').innerHTML='<p class="err">'+esc(e.message)+'</p>';}
 }
@@ -609,10 +670,10 @@ function jsonp(params){
   document.head.appendChild(script);
  });
 }
-function fightWhen(m){
- var d=m.started?new Date(m.started*1000):
+function fightWhen(m){m=obj(m);
+ var d=num(m.started)>0?new Date(num(m.started)*1000):
   (m.uploaded_at?new Date(m.uploaded_at):null);
- return d?d.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'})+' '+d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}):'';
+ return (d&&isFinite(d.getTime()))?d.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'})+' '+d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}):'';
 }
 
 var CATEGORIES=['All','Ambuscade','Dynamis Divergence','Geas Fete','High Tier BF','Limbus','Master Trials','Odyssey','Omen','Sortie','Exemplar','Other'];
@@ -620,41 +681,43 @@ var DIFF_LABEL={VE:'Very Easy',E:'Easy',N:'Normal',D:'Difficult',VD:'Very Diffic
 function diffOf(x){var d=x&&x.difficulty;return DIFF_LABEL[d]?d:'';}
 function diffBadge(x){var d=diffOf(x);return d?' <span class="dps" title="Difficulty: '+DIFF_LABEL[d]+'">['+d+']</span>':'';}
 var curCat='All';
-function metaCat(m){var c=m.category||'Other';
+function metaCat(m){var c=obj(m).category;
  var legacy={'Aeonics':'Geas Fete','HTMB':'High Tier BF','Domain':'Other','Other/EP':'Other'};
- return legacy[c]||c;}
+ if(legacy[c])return legacy[c];
+ return KNOWN_CATS.indexOf(c)>=0?c:'Other';}
 function buildCatTabs(){
- var counts={};(window._fightMetas||[]).forEach(function(m){
-  counts[metaCat(m)]=(counts[metaCat(m)]||0)+1;});
+ var deduped=dedupeRows(arr(window._fightMetas).map(function(m,i){return{m:m,i:i};})).rows;
+ var counts={};deduped.forEach(function(r){
+  counts[metaCat(r.m)]=(counts[metaCat(r.m)]||0)+1;});
  var h='';CATEGORIES.forEach(function(c){
-  var n=c=='All'?(window._fightMetas||[]).length:(counts[c]||0);
+  var n=c=='All'?deduped.length:(counts[c]||0);
   h+='<button data-cat="'+esc(c)+'" class="'+(curCat==c?'on':'')+'">'+
    esc(c)+' ('+n+')</button>';});
  document.getElementById('cattabs').innerHTML=h;
 }
 function buildPlayerFilter(){
  var sel=document.getElementById('fightplayer'),cur=sel.value,seen={};
- (window._fightMetas||[]).forEach(function(m){if(m.player)seen[m.player]=1;});
+ arr(window._fightMetas).forEach(function(m){if(obj(m).player)seen[String(m.player)]=1;});
  sel.innerHTML='<option value="">All players</option>'+
   Object.keys(seen).sort().map(function(n){
    return '<option'+(n==cur?' selected':'')+'>'+esc(n)+'</option>';}).join('');
 }
-function jobLabel(j){if(!j||!j.job)return '';
- return j.job+(j.job_level||'')+(j.sub_job?'/'+j.sub_job+(j.sub_job_level||''):'');}
-function metaJobs(m){var out=[];
- if(m.job)out.push(m.job);
- (m.party_jobs||[]).forEach(function(p){if(p.job&&out.indexOf(p.job)<0)out.push(p.job);});
+function jobLabel(j){j=obj(j);if(!j.job)return '';
+ return String(j.job)+(num(j.job_level)?int(j.job_level):'')+(j.sub_job?'/'+String(j.sub_job)+(num(j.sub_job_level)?int(j.sub_job_level):''):'');}
+function metaJobs(m){m=obj(m);var out=[];if(m.job)out.push(String(m.job));
+ arr(m.party_jobs).forEach(function(p){p=obj(p);
+  if(p.job&&out.indexOf(String(p.job))<0)out.push(String(p.job));});
  return out;}
 function buildJobFilter(){
  var sel=document.getElementById('fightjob'),cur=sel.value,seen={};
- (window._fightMetas||[]).forEach(function(m){
+ arr(window._fightMetas).forEach(function(m){
   metaJobs(m).forEach(function(j){seen[j]=1;});});
  sel.innerHTML='<option value="">All jobs</option>'+
   Object.keys(seen).sort().map(function(n){
    return '<option'+(n==cur?' selected':'')+'>'+esc(n)+'</option>';}).join('');
 }
 function renderFightList(){
- var metas=(window._fightMetas||[]).slice();
+ var metas=arr(window._fightMetas).filter(function(m){return m&&typeof m=='object';});
  var q=(document.getElementById('fightsearch').value||'').toLowerCase();
  var player=document.getElementById('fightplayer').value;
  var job=document.getElementById('fightjob').value;
@@ -664,51 +727,73 @@ function renderFightList(){
  var showTrash=document.getElementById('showtrash').checked;
  var rows=metas.map(function(m,i){return{m:m,i:i};}).filter(function(r){
   if(curCat!='All'&&metaCat(r.m)!=curCat)return false;
-  if(curCat=='All'&&!showTrash&&!r.m.session&&(metaCat(r.m)=='Other'||metaCat(r.m)=='Exemplar'))return false;
+  // Other/Exemplar never appear on the DPS board; otherwise
+  // they show only via their category tab or the checkbox.
+  if(sort=='dps'&&isTrashCat(r.m))return false;
+  if(curCat=='All'&&sort!='dps'&&!showTrash&&isTrashCat(r.m))return false;
   if(player&&r.m.player!=player)return false;
   if(job&&metaJobs(r.m).indexOf(job)<0)return false;
   if(diff=='none'&&diffOf(r.m))return false;
   if(diff&&diff!='none'&&diffOf(r.m)!=diff)return false;
-  if(q&&((r.m.target||'')+' '+(r.m.zone||'')+' '+(r.m.player||'')+' '+metaCat(r.m)+' '+diffOf(r.m)+' '+(DIFF_LABEL[diffOf(r.m)]||'')+' '+jobLabel(r.m)+' '+(r.m.party_jobs||[]).map(function(p){return p.name+' '+jobLabel(p);}).join(' ')).toLowerCase().indexOf(q)<0)return false;
+  if(q&&(String(r.m.target||'')+' '+String(r.m.zone||'')+' '+String(r.m.player||'')+' '+metaCat(r.m)+' '+diffOf(r.m)+' '+(DIFF_LABEL[diffOf(r.m)]||'')+' '+jobLabel(r.m)+' '+arr(r.m.party_jobs).map(function(p){p=obj(p);return String(p.name||'')+' '+jobLabel(p);}).join(' ')).toLowerCase().indexOf(q)<0)return false;
   return true;});
+ var ded=dedupeRows(rows);rows=ded.rows;
+ var best=bestMapOf(dedupeRows(metas.map(function(m,i){return{m:m,i:i};})).rows);
  rows.sort(function(a,b){
-  if(sort=='kill')return (a.m.duration||0)-(b.m.duration||0);
-  if(sort=='dps')return (b.m.total_dps||0)-(a.m.total_dps||0);
+  if(sort=='kill')return (durOf(a.m)||1e9)-(durOf(b.m)||1e9);
+  if(sort=='dps')return dpsOf(b.m)-dpsOf(a.m);
   if(sort=='target')return String(a.m.target||'').localeCompare(String(b.m.target||''));
   if(sort=='job')return String(a.m.job||'ZZZ').localeCompare(String(b.m.job||'ZZZ'))||String(a.m.player||'').localeCompare(String(b.m.player||''));
   if(sort=='player')return String(a.m.player||'').localeCompare(String(b.m.player||''))||String(a.m.job||'').localeCompare(String(b.m.job||''));
   return String(b.m.uploaded_at||'').localeCompare(String(a.m.uploaded_at||''));});
  document.getElementById('fightstatus').textContent=
   rows.length+' of '+metas.length+' uploaded fight(s) shown'+
-  (curCat=='All'&&!showTrash?' (Other/Exemplar hidden)':'')+'.';
+  (sort=='dps'?' (Other/Exemplar excluded from DPS board)':
+   (curCat=='All'&&!showTrash?' (Other/Exemplar hidden)':''))+
+  (ded.hidden?'; '+ded.hidden+' duplicate multibox upload(s) hidden':'')+
+  '. % of best is within target + category + difficulty; older total DPS may include double-counted skillchains (fight view shows normalized numbers).';
  if(!rows.length){document.getElementById('fightlist').innerHTML=
-  '<p class="note">No fights match. Pick another category or show Other/Exemplar.</p>';return;}
+  '<p class="note">No fights match. Pick another category'+(sort=='dps'?', or change sort — Other/Exemplar are excluded from the DPS board':' or show Other/Exemplar')+'.</p>';return;}
  function rowHtml(r){var m=r.m;
-  var tgt=m.target||'Fight';
+  var tgt=String(m.target||'Fight');
   if(m.session&&/^Exemplar session/.test(tgt))
-   tgt='Exemplar'+(m.zone?' \u2014 '+m.zone:'')+tgt.replace(/^Exemplar session/,'').replace(/^ \((.*) x(\d+)\)$/,' \u2014 $1 x$2');
-  return '<tr><td><strong>'+esc(m.player||'Unknown')+'</strong>'+(m.job?' <span class="dps">'+esc(jobLabel(m))+'</span>':'')+'<br><span class="note">'+esc(fightWhen(m))+'</span>'+((m.party_jobs&&m.party_jobs.length>1)?'<br><span class="note">'+m.party_jobs.map(function(p){return esc(p.name)+' '+esc(jobLabel(p));}).join(' \u00b7 ')+'</span>':'')+'</td><td>'+esc(metaCat(m))+diffBadge(m)+
-   '</td><td><strong>'+esc(tgt)+'</strong>'+diffBadge(m)+(m.session?' <span class="dps">[SESSION]</span><br><span class="dps">kills '+(m.kills||0)+' \u00b7 '+(m.kills_per_hour||0)+' kills/hr</span> \u00b7 EP '+(m.ep||0)+' ('+(m.ep_per_hour||0)+'/hr) \u00b7 downtime '+(m.downtime_pct||0)+'%':'')+((m.zone&&!m.session)?'<br><span class="note">'+esc(m.zone)+'</span>':'')+
-   '</td><td>'+fmtT(m.duration||0)+'</td><td class="dps">'+(m.total_dps||'')+
-   '</td><td><button data-view="'+r.i+
-   '">View</button> <button data-cmp="'+r.i+'">Compare</button> <button data-best="'+r.i+'">Best</button>'+
-   ' <button data-del="'+r.i+'" style="color:#ff8a8a">Delete</button>'+
+   tgt='Exemplar'+(m.zone?' \u2014 '+String(m.zone):'')+tgt.replace(/^Exemplar session/,'').replace(/^ \((.*) x(\d+)\)$/,' \u2014 $1 x$2');
+  var pct=pctOfBest(m,sort=='kill'?'kill':'dps',best);
+  return '<tr><td><strong>'+esc(m.player||'Unknown')+'</strong>'+(m.job?' <span class="dps">'+esc(jobLabel(m))+'</span>':'')+'<br><span class="note">'+esc(fightWhen(m))+'</span>'+((arr(m.party_jobs).length>1)?'<br><span class="note">'+arr(m.party_jobs).map(function(p){p=obj(p);return esc(p.name)+' '+esc(jobLabel(p));}).join(' \u00b7 ')+'</span>':'')+'</td><td>'+esc(metaCat(m))+diffBadge(m)+
+   '</td><td><strong>'+esc(tgt)+'</strong>'+diffBadge(m)+(m.session?' <span class="dps">[SESSION]</span><br><span class="dps">kills '+fmtN(m.kills)+' \u00b7 '+fmtN(m.kills_per_hour)+' kills/hr</span> \u00b7 EP '+fmtN(m.ep)+' ('+fmtN(m.ep_per_hour)+'/hr) \u00b7 downtime '+fmtN(m.downtime_pct)+'%':'')+((m.zone&&!m.session)?'<br><span class="note">'+esc(m.zone)+'</span>':'')+
+   '</td><td>'+fmtT(durOf(m))+'</td><td class="dps">'+fmtN(dpsOf(m))+
+   '</td><td class="parse"'+(pct==null?'':' style="color:'+parseColor(pct)+'"')+'>'+(pct==null?'—':pct)+
+   '</td><td><button data-view="'+int(r.i)+
+   '">View</button> <button data-cmp="'+int(r.i)+'">Compare</button> <button data-best="'+int(r.i)+'">Best</button>'+
+   ' <button data-del="'+int(r.i)+'" style="color:#ff8a8a">Delete</button>'+
    '</td></tr>';}
  var head='<table><thead><tr><th>Character / When</th><th>Category</th><th>Target</th>'+
-  '<th>Kill/Session</th><th>Total DPS</th><th></th></tr></thead><tbody>';
+  '<th>Kill/Session</th><th>Total DPS</th><th>% of best</th><th></th></tr></thead><tbody>';
  if(group=='none'){
   document.getElementById('fightlist').innerHTML=head+rows.map(rowHtml).join('')+'</tbody></table>';
   return;}
-  var groups={},order=[];
- rows.forEach(function(r){var k=group=='target'?(r.m.target||'Fight'):
+ var groups={},order=[];
+ rows.forEach(function(r){
+  var k=group=='targetcat'?groupKeyOf(r.m):
+   group=='target'?String(r.m.target||'Fight'):
    group=='category'?metaCat(r.m):
-   group=='job'?(r.m.job||'Unknown job'):
-   group=='player'?(r.m.player||'Unknown'):
-   (r.m.started?new Date(r.m.started*1000).toLocaleDateString():'Unknown date');
-  if(!groups[k]){groups[k]=[];order.push(k);}groups[k].push(r);});
- document.getElementById('fightlist').innerHTML=order.map(function(k){
-  return '<h4>'+esc(k)+' ('+groups[k].length+')</h4>'+head+
-   groups[k].map(rowHtml).join('')+'</tbody></table>';}).join('');
+   group=='job'?String(r.m.job||'Unknown job'):
+   group=='player'?String(r.m.player||'Unknown'):
+   (num(r.m.started)>0?new Date(num(r.m.started)*1000).toLocaleDateString():'Unknown date');
+  var label=group=='targetcat'
+   ?String(r.m.target||'Fight')+' \u2014 '+metaCat(r.m):k;
+  if(!groups[k]){groups[k]={label:label,rows:[]};order.push(groups[k]);}
+  groups[k].rows.push(r);});
+ if(group=='targetcat'){
+  // groups ordered by their best row under the current sort
+  order.sort(function(a,b){
+   var x=a.rows[0].m,y=b.rows[0].m;
+   if(sort=='kill')return (durOf(x)||1e9)-(durOf(y)||1e9);
+   if(sort=='new')return String(y.uploaded_at||'').localeCompare(String(x.uploaded_at||''));
+   return dpsOf(y)-dpsOf(x);});}
+ document.getElementById('fightlist').innerHTML=order.map(function(g){
+  return '<h4>'+esc(g.label)+' ('+g.rows.length+')</h4>'+head+
+   g.rows.map(rowHtml).join('')+'</tbody></table>';}).join('');
 }
 document.getElementById('cattabs').addEventListener('click',function(e){
  var c=e.target.getAttribute&&e.target.getAttribute('data-cat');
@@ -729,7 +814,7 @@ function loadFightList(){
    document.getElementById('fightlist').innerHTML='';
    return;
   }
-  window._fightMetas=data.fights;
+  window._fightMetas=data.fights.filter(function(m){return m&&typeof m=='object';});
   buildCatTabs(); buildPlayerFilter(); buildJobFilter(); renderFightList();
  }).catch(function(e){st.textContent=e.message;});
 }
@@ -741,7 +826,7 @@ function fetchFight(m){
 }
 document.getElementById('refreshfights').onclick=loadFightList;
 /* Delete: key is prompted locally and kept in memory for this page
-   load. Only if the user ticks "Remember delete key" is it also
+   load. Only if the user ticks "Remember admin delete key (DELETE_KEY)" is it also
    stored in this browser's localStorage (per player, never in a
    URL); unticking the box or Clear removes it. A key is only
    remembered after a delete with it succeeds, and a failed delete
@@ -795,17 +880,17 @@ document.getElementById('rememberdelkey').addEventListener('change',function(){
  if(this.checked){
   try{localStorage.setItem(DELKEY_OPTIN,'1');}catch(e){}
   if(_delKey&&_delKeyPlayer)delKeyRemember(_delKeyPlayer,_delKey);
-  st.textContent='Delete key will be remembered on this browser after your next successful delete.';
+  st.textContent='Admin DELETE_KEY will be remembered on this browser after your next successful delete.';
  }else{
   delKeyClearAll();
-  st.textContent='Remembered delete key cleared from this browser.';
+  st.textContent='Remembered admin DELETE_KEY cleared from this browser.';
  }
  delKeyUi();
 });
 document.getElementById('cleardelkey').addEventListener('click',function(){
  delKeyClearAll();
  document.getElementById('fightstatus').textContent=
-  'Remembered delete key cleared from this browser.';
+  'Remembered admin DELETE_KEY cleared from this browser.';
 });
 delKeyUi();
 var DELETE_ADMINS=['Darthjohnboy','Stoutheart'];
@@ -830,7 +915,7 @@ function deleteFight(m){
   if(!match){st.textContent='Delete denied: '+admin+
    ' is not a delete admin (Darthjohnboy / Stoutheart only).';return;}
   admin=match;
-  key=prompt('Admin key for '+admin+
+  key=prompt('Admin DELETE_KEY for '+admin+' (admin delete key, NOT your upload key)'+
    (delKeyRememberOn()?' (will be remembered on this browser if the delete succeeds):'
     :' (kept in memory only, this page load):'));
   if(!key)return;
@@ -849,9 +934,9 @@ function deleteFight(m){
    !data.fights.some(function(f){return f.id==m.id;});
   if(gone){delKeyRemember(admin,key);
    st.textContent='Deleted '+(m.player||'')+' - '+(m.target||'fight')+'.'+
-    (delKeyRememberOn()?' Admin key remembered on this browser.':'');}
+    (delKeyRememberOn()?' Admin DELETE_KEY remembered on this browser.':'');}
   else{delKeyForget(admin);
-   st.textContent='Delete failed - wrong admin key, or receiver not redeployed yet. Key cleared, try again.';}
+   st.textContent='Delete failed - wrong admin DELETE_KEY (not your upload key), or receiver not redeployed yet. Key cleared, try again.';}
   loadFightList();
  }).catch(function(e){st.textContent='Delete failed: '+e.message;});
 }
