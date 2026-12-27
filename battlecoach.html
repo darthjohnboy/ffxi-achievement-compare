@@ -1023,7 +1023,7 @@ document.getElementById('downloadConfig').onclick=function(){
 
 /* ---------- admin delete (same flow/storage as charts.html) ----------
    Only Darthjohnboy and Stoutheart, server-side whitelist + key check;
-   admins can delete any log. Key prompted locally, kept in memory;
+   admins can delete any log. Key entered in a modal (password field), kept in memory;
    only stored in localStorage (same keys as charts.html, so a key
    remembered there works here) if "Remember admin delete key (DELETE_KEY)" is ticked,
    and only after a delete with it succeeds. A failed delete clears
@@ -1090,10 +1090,78 @@ document.getElementById('cleardelkey').addEventListener('click',function(){
  delStatus('Remembered admin DELETE_KEY cleared from this browser.');
 });
 delKeyUi();
+/* Delete modal: built with createElement/textContent only (no
+   innerHTML), password-type key input, remember opt-in. The key is
+   never rendered, logged, or put in a URL. */
+function showDeleteModal(summary,storedAdmin,storedKey,onConfirm,onClear){
+ var old=document.getElementById('delmodal');if(old)old.remove();
+ var ov=document.createElement('div');ov.id='delmodal';
+ ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:9999;display:flex;align-items:center;justify-content:center';
+ var box=document.createElement('div');
+ box.style.cssText='background:#161616;color:#ddd;border:1px solid #444;border-radius:6px;padding:20px;max-width:420px;width:90%;font-family:Segoe UI,Arial,sans-serif';
+ function el(tag,text,css){var e=document.createElement(tag);
+  if(text)e.textContent=text;if(css)e.style.cssText=css;box.appendChild(e);return e;}
+ el('h3','Delete this fight?','margin:0 0 8px;color:#fff');
+ el('p',summary,'margin:0 0 12px;color:#bbb');
+ var adminSel=null,keyIn=null;
+ if(storedKey){
+  el('p','Using remembered admin DELETE_KEY for '+storedAdmin+'.',
+   'margin:0 0 12px;color:#7ee787');
+ }else{
+  el('label','Admin player','display:block;margin:0 0 4px;color:#999');
+  adminSel=document.createElement('select');
+  adminSel.style.cssText='width:100%;background:#0f0f0f;color:#ddd;border:1px solid #444;padding:8px;margin:0 0 10px';
+  DELETE_ADMINS.forEach(function(a){var o=document.createElement('option');
+   o.value=a;o.textContent=a;adminSel.appendChild(o);});
+  adminSel.value=DELETE_ADMINS[0];box.appendChild(adminSel);
+  el('label','Admin DELETE_KEY (not your upload key)',
+   'display:block;margin:0 0 4px;color:#999');
+  keyIn=document.createElement('input');keyIn.type='password';
+  keyIn.autocomplete='off';keyIn.id='delmodalkey';
+  keyIn.style.cssText='width:100%;box-sizing:border-box;background:#0f0f0f;color:#ddd;border:1px solid #444;padding:8px;margin:0 0 10px';
+  box.appendChild(keyIn);
+ }
+ var remLabel=el('label',null,'display:block;margin:0 0 12px;color:#bbb;cursor:pointer');
+ var rem=document.createElement('input');rem.type='checkbox';
+ rem.id='delmodalremember';
+ rem.checked=storedKey?true:delKeyRememberOn();
+ remLabel.appendChild(rem);
+ remLabel.appendChild(document.createTextNode(
+  ' Remember delete key on this browser'));
+ var err=el('p','','margin:0 0 8px;color:#ff8a8a;min-height:1em');
+ var row=el('div',null,'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap');
+ function btn(text,css){var b=document.createElement('button');b.type='button';
+  b.textContent=text;b.style.cssText=css;row.appendChild(b);return b;}
+ var base='border:1px solid #555;border-radius:4px;padding:8px 14px;cursor:pointer;font-size:14px;';
+ if(Object.keys(delKeysStored()).length){
+  var clr=btn('Clear remembered key',base+'background:#1c1c1c;color:#ddd;margin-right:auto');
+  clr.onclick=function(){delKeyClearAll();ov.remove();if(onClear)onClear();};
+ }
+ var cancel=btn('Cancel',base+'background:#1c1c1c;color:#ddd');
+ var del=btn('Delete',base+'background:#7a1f1f;color:#fff;border-color:#a33');
+ function close(){ov.remove();}
+ cancel.onclick=close;
+ ov.onclick=function(e){if(e.target===ov)close();};
+ ov.onkeydown=function(e){if(e.key==='Escape')close();
+  if(e.key==='Enter'&&keyIn)del.click();};
+ del.onclick=function(){
+  var admin=storedKey?storedAdmin:adminSel.value;
+  var key=storedKey?storedKey:(keyIn?(keyIn.value||'').trim():'');
+  if(!key){err.textContent='Enter the admin DELETE_KEY.';return;}
+  var pageBox=document.getElementById('rememberdelkey');
+  if(pageBox)pageBox.checked=rem.checked;
+  try{if(rem.checked)localStorage.setItem(DELKEY_OPTIN,'1');
+   else localStorage.removeItem(DELKEY_OPTIN);}catch(e){}
+  if(!rem.checked&&storedKey)delKeyForget(admin);
+  if(pageBox)pageBox.checked=rem.checked;
+  close();onConfirm(admin,key);
+ };
+ ov.appendChild(box);document.body.appendChild(ov);
+ if(keyIn)keyIn.focus();else del.focus();
+}
+
 function deleteFight(i){
  var m=metas[i];if(!m||!m.id)return;
- if(!confirm('Delete this fight?\n'+(m.player||'')+' - '+(m.target||'Fight')+
-   ' ('+when(m)+')\nAdmin delete: Darthjohnboy / Stoutheart only. It goes to Drive trash.'))return;
  var stored=delKeysStored(),admin=null,key=null;
  for(var j=0;j<DELETE_ADMINS.length;j++){
   if(stored[DELETE_ADMINS[j]]){admin=DELETE_ADMINS[j];key=stored[admin];break;}
@@ -1101,21 +1169,9 @@ function deleteFight(i){
  if(!key&&_delKey&&DELETE_ADMINS.indexOf(_delKeyPlayer)>=0){
   admin=_delKeyPlayer;key=_delKey;
  }
- if(!key){
-  admin=prompt('Admin player deleting this log (Darthjohnboy or Stoutheart):',
-   'Darthjohnboy');
-  if(!admin)return;
-  admin=admin.trim();
-  var match=DELETE_ADMINS.filter(function(a){
-   return a.toLowerCase()==admin.toLowerCase();})[0];
-  if(!match){delStatus('Delete denied: '+admin+
-   ' is not a delete admin (Darthjohnboy / Stoutheart only).');return;}
-  admin=match;
-  key=prompt('Admin DELETE_KEY for '+admin+' (admin delete key, NOT your upload key)'+
-   (delKeyRememberOn()?' (will be remembered on this browser if the delete succeeds):'
-    :' (kept in memory only, this page load):'));
-  if(!key)return;
- }
+ showDeleteModal((m.player||'')+' - '+(m.target||'Fight')+
+  ' ('+when(m)+') — admin delete, goes to Drive trash.',
+  admin,key,function(admin,key){
  _delKey=key;_delKeyPlayer=admin;
  delStatus('Deleting...');
  fetch(API_URL,{method:'POST',mode:'no-cors',
@@ -1139,6 +1195,8 @@ function deleteFight(i){
    delStatus('Delete failed - wrong admin DELETE_KEY (not your upload key), or receiver not redeployed yet. Key cleared, try again.');
   }
  }).catch(function(e){delStatus('Delete failed: '+e.message);});
+ },function(){delStatus(
+  'Remembered admin DELETE_KEY cleared from this browser.');});
 }
 
 /* ---------- load ---------- */
