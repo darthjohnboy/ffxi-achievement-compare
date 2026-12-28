@@ -598,30 +598,30 @@ drop.ondrop=function(e){e.preventDefault();drop.className='drop';
 document.getElementById('pastebtn').onclick=function(){
  loadText(document.getElementById('paste').value);};
 document.getElementById('sample').onclick=function(){
- var names=['Darthjohnboy','Sidd','Stoutheart','Makenshi','Sylvie','Monberaux'],party=[];
+ var names=['Samplehero','Samplegeo','Exampletank','Examplesam','Sampletrust','Exampletrust'],party=[];
  names.forEach(function(n,i){
-  var p={name:n,dealt:0,taken:0,healed:0,active_secs:248,deaths:n=='Sidd'?1:0,
+  var p={name:n,dealt:0,taken:0,healed:0,active_secs:248,deaths:n=='Samplegeo'?1:0,
    dealt_b:[],taken_b:[],healed_b:[]},base=(7-i)*260;
   for(var s=0;s<248;s++){
    var d=Math.floor(base*((s%62<12)?2.4:1)*(0.5+Math.random()));
-   if(n=='Monberaux')d=Math.floor(d*0.2);
+   if(n=='Exampletrust')d=Math.floor(d*0.2);
    p.dealt_b.push(d);p.dealt+=d;
    var t=Math.floor(Math.random()*180);p.taken_b.push(t);p.taken+=t;
-   var h=(n=='Monberaux'||n=='Sylvie')?Math.floor(Math.random()*700):0;
+   var h=(n=='Exampletrust'||n=='Sampletrust')?Math.floor(Math.random()*700):0;
    p.healed_b.push(h);p.healed+=h;}
   party.push(p);});
  load({version:1,target:'Locus Dire Bat (sample)',duration:248,sample_secs:248,
-  party:party,deaths:[{at:'2:31',name:'Sidd',cause:'killed by Locus Dire Bat',recap:['2:28 taken Big Slam 2100','2:30 debuff Silence']}],
+  party:party,deaths:[{at:'2:31',name:'Samplegeo',cause:'killed by Locus Dire Bat',recap:['2:28 taken Big Slam 2100','2:30 debuff Silence']}],
   boss_hp:[{at:0,hpp:100,name:'Locus Dire Bat'},{at:62,hpp:75},{at:124,hpp:50},{at:186,hpp:25},{at:248,hpp:0}],boss_name:'Locus Dire Bat',
-  party_debuffs:{Sidd:{Silence:42},Darthjohnboy:{Slow:18}},
+  party_debuffs:{Samplegeo:{Silence:42},Samplehero:{Slow:18}},
   ws_efficiency:{count:2,misses:0,total:24800,avg_dmg:12400,avg_tp:1500,dmg_per_1000tp:8267,held_2000:0,list:[{at:31,name:'Stardiver',dmg:12400,sc:0,tp:1500,miss:false,interval:null},{at:91,name:'Stardiver',dmg:12400,sc:0,tp:1500,miss:false,interval:60}]},
   buffs:{Haste:240,March:210,'Chaos Roll':180,Protect:248,Shell:248},
   phases:[{at:0,name:'Aminon 100%'},{at:62,name:'75%'},{at:124,name:'50%'},{at:186,name:'25%'}],
-  events:[{at:31,kind:'ws',who:'Darthjohnboy',detail:'Stardiver',amt:12400},
+  events:[{at:31,kind:'ws',who:'Samplehero',detail:'Stardiver',amt:12400},
    {at:40,kind:'mechanic',who:'Locus Dire Bat',detail:'readies Big Slam',amt:0},
-   {at:64,kind:'dispel',who:'Sylvie',detail:'Dispel',amt:0},
-   {at:97,kind:'spike',who:'Sidd',detail:'TP move from Locus Dire Bat',amt:2100},
-   {at:151,kind:'death',who:'Sidd',detail:'killed by Locus Dire Bat',amt:0}]});
+   {at:64,kind:'dispel',who:'Sampletrust',detail:'Dispel',amt:0},
+   {at:97,kind:'spike',who:'Samplegeo',detail:'TP move from Locus Dire Bat',amt:2100},
+   {at:151,kind:'death',who:'Samplegeo',detail:'killed by Locus Dire Bat',amt:0}]});
 };
 function compareWith(o){
  normalizeSc(o);try{
